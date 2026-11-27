@@ -2,9 +2,9 @@ import Kahn.Prefix
 import Contract.Market
 
 /-!
-# The clean k-line stream, and the vendor's feed
+# The k-line stream, the vendor's feed, its clean data and its semi-clean series
 
-The clean k-line stream is what the platform's components read: a log of market's k-lines, each
+A well-formed k-line stream is what the platform's components read: a log of market's k-lines, each
 holding its place as its `index`, their dates rising, each keeping market's rules (`Valid`). A stream
 here is a Kahn log, which only grows at its end and never changes what it holds (`Kahn.Log`); and
 what reads a stream is a Kahn process, which never takes back what it has given (`Kahn.Process`).
@@ -17,8 +17,9 @@ no word of the vendor's (`Statement.begun`). Four features of the vendor's data 
 collected (`docs/designs/research/stream.md`, Part 2), and two kinds of error besides, are stated of
 a feed, each shown on the sample feed (`sample`), whose bars are invented to show them.
 
-The clean data of a feed is the clean k-line stream that holds, of each window whose last word keeps
-market's rules, the vendor's last word on it (`CleanOf`); a feed has one at most (`CleanOf.unique`).
+The clean data of a feed is the well-formed k-line stream that holds, of each window whose last word
+keeps market's rules, the vendor's last word on it (`CleanOf`); a feed has one at most
+(`CleanOf.unique`).
 Every finite feed has it (`cleanOf_construct`), but no process gives it (`no_process_finite`,
 `no_process`): a process cannot tell a feed that has ended from one that goes on, the vendor can
 always say a later word on a window, and a process never takes back what it has given. A process
@@ -27,17 +28,24 @@ whose every k-line is always a last word gives nothing (`final_gives_nothing`).
 The design takes two routes from this (`docs/designs/acquisition.md`). Route 1: the clean data is made
 outside the stream, from a snapshot, by a function that is no process (`construct`,
 `construct_not_process`), and passed into the stream as it is (`feed`, `store_route`). Route 2: the
-settling rule on the raw topic of statements and watermarks (`Record`, `settle`, `settleP`).
+settling rule on the raw topic of statements and watermarks (`Record`, `settle`, `settleP`), which
+gives no clean data but the raw topic's semi-clean series: of each window, the vendor's last word as of
+the first watermark due for it, its settled word (`SettledWord`, `SemiCleanOf`). A raw topic has one
+semi-clean series at most (`SemiCleanOf.unique`); with a period above 0, the settling process gives
+it on every raw topic, and every process that does gives what the settling process gives
+(`settleP_semiClean`, `semiClean_iff`).
 -/
 
 namespace CleanStream
 
 open Kahn Market
 
-/-! ## The clean k-line stream -/
+/-! ## The well-formed k-line stream -/
 
-/-- A clean k-line stream: each k-line holds its place in the stream as its `index`, a later k-line
-has a later date, and each k-line keeps market's rules. -/
+/-- A well-formed k-line stream, axiom S of `docs/designs/acquisition.md`: each k-line holds its place
+in the stream as its `index`, a later k-line has a later date, and each k-line keeps market's rules.
+It says nothing of where its k-lines come from: the clean data is one (`CleanOf`), the semi-clean
+series another (`SemiCleanOf`). -/
 structure Valid (c : Log KLine) : Prop where
   /-- each k-line's `index` is its place in the stream -/
   index : ∀ n k, c.get n = some k → k.index = n
@@ -46,7 +54,7 @@ structure Valid (c : Log KLine) : Prop where
   /-- each k-line keeps market's rules -/
   keeps : ∀ n k, c.get n = some k → k.Keeps
 
-/-- A clean k-line stream has one k-line of each date it holds. -/
+/-- A well-formed k-line stream has one k-line of each date it holds. -/
 theorem Valid.date_inj {c : Log KLine} (h : Valid c) {m n : Nat} {k k' : KLine}
     (hm : c.get m = some k) (hn : c.get n = some k') (hd : k.date = k'.date) : m = n := by
   rcases Nat.lt_trichotomy m n with hl | he | hg
@@ -244,11 +252,11 @@ theorem sample_notYetBegun : NotYetBegun sample :=
 
 /-! ## The clean data of a feed -/
 
-/-- The clean data of the feed `s`: a clean k-line stream each of whose k-lines is the vendor's last
-word on its window in `s`, holding each last word that keeps market's rules. A window whose last word
-breaks them has no k-line in it, whatever was said of it before. -/
+/-- The clean data of the feed `s`: a well-formed k-line stream each of whose k-lines is the vendor's
+last word on its window in `s`, holding each last word that keeps market's rules. A window whose last
+word breaks them has no k-line in it, whatever was said of it before. -/
 structure CleanOf (s : Feed) (c : Log KLine) : Prop where
-  /-- it is a clean k-line stream -/
+  /-- it is a well-formed k-line stream -/
   valid : Valid c
   /-- each of its k-lines is the vendor's last word on its window -/
   last : ∀ n k, c.get n = some k → LastWord s (barOf k)
@@ -268,35 +276,41 @@ theorem barOf_date (k : KLine) : (barOf k).date = k.date := rfl
 theorem keeps_barOf {k : KLine} (h : k.Keeps) : ((barOf k).kline 0).Keeps :=
   ⟨h.finite, h.range, h.volumeNotNegative⟩
 
-/-- Two clean data of one feed that agree before position `n` agree at `n`. -/
-theorem CleanOf.step {s : Feed} {c c' : Log KLine} (h : CleanOf s c) (h' : CleanOf s c') {n : Nat}
+/-- Of two well-formed k-line streams, each of whose bars is one of the other's, that agree before
+position `n`, the first's k-line at `n` is the second's at `n`. -/
+theorem Valid.step {c c' : Log KLine} (h : Valid c) (h' : Valid c')
+    (hc : ∀ n k, c.get n = some k → ∃ m k', c'.get m = some k' ∧ barOf k' = barOf k)
+    (hc' : ∀ n k, c'.get n = some k → ∃ m k', c.get m = some k' ∧ barOf k' = barOf k) {n : Nat}
     (hagree : ∀ j, j < n → c.get j = c'.get j) {k : KLine} (hk : c.get n = some k) :
     c'.get n = some k := by
-  obtain ⟨m, k', hm, hbk⟩ := h'.complete _ (h.last n k hk) (keeps_barOf (h.valid.keeps n k hk))
+  obtain ⟨m, k', hm, hbk⟩ := hc n k hk
   have hdate : k'.date = k.date := by rw [← barOf_date, hbk, barOf_date]
   rcases Nat.lt_trichotomy m n with hlt | heq | hgt
   · rw [← hagree m hlt] at hm
-    exact absurd (h.valid.date_inj hm hk hdate) (Nat.ne_of_lt hlt)
+    exact absurd (h.date_inj hm hk hdate) (Nat.ne_of_lt hlt)
   · subst heq
-    have := kline_ext hbk (by rw [h'.valid.index _ _ hm, h.valid.index _ _ hk])
+    have := kline_ext hbk (by rw [h'.index _ _ hm, h.index _ _ hk])
     rw [hm, this]
   · obtain ⟨k₁, hk₁⟩ : ∃ k₁, c'.get n = some k₁ :=
       Option.ne_none_iff_exists'.mp (Log.get_ne_none_of_le hm (Nat.le_of_lt hgt))
-    obtain ⟨j, k₂, hj, hbk₂⟩ :=
-      h.complete _ (h'.last n k₁ hk₁) (keeps_barOf (h'.valid.keeps n k₁ hk₁))
+    obtain ⟨j, k₂, hj, hbk₂⟩ := hc' n k₁ hk₁
     have hdate₂ : k₂.date = k₁.date := by rw [← barOf_date, hbk₂, barOf_date]
     rcases Nat.lt_trichotomy j n with hjl | hje | hjg
     · rw [hagree j hjl] at hj
-      exact absurd (h'.valid.date_inj hj hk₁ hdate₂) (Nat.ne_of_lt hjl)
+      exact absurd (h'.date_inj hj hk₁ hdate₂) (Nat.ne_of_lt hjl)
     · subst hje
       rw [hk] at hj
       cases hj
-      exact absurd (h'.valid.date_inj hm hk₁ (hdate.trans hdate₂)) (Nat.ne_of_gt hgt)
-    · have h1 := h.valid.ascending n j k k₂ hjg hk hj
-      have h2 := h'.valid.ascending n m k₁ k' hgt hk₁ hm
+      exact absurd (h'.date_inj hm hk₁ (hdate.trans hdate₂)) (Nat.ne_of_gt hgt)
+    · have h1 := h.ascending n j k k₂ hjg hk hj
+      have h2 := h'.ascending n m k₁ k' hgt hk₁ hm
       omega
 
-theorem CleanOf.le {s : Feed} {c c' : Log KLine} (h : CleanOf s c) (h' : CleanOf s c') : c ≤ c' := by
+/-- Of two well-formed k-line streams, each of whose bars is one of the other's, the first is a prefix
+of the second. -/
+theorem Valid.le_of_bars {c c' : Log KLine} (h : Valid c) (h' : Valid c')
+    (hc : ∀ n k, c.get n = some k → ∃ m k', c'.get m = some k' ∧ barOf k' = barOf k)
+    (hc' : ∀ n k, c'.get n = some k → ∃ m k', c.get m = some k' ∧ barOf k' = barOf k) : c ≤ c' := by
   have hall : ∀ n, ∀ j, j < n → c.get j = c'.get j := by
     intro n
     induction n with
@@ -308,21 +322,29 @@ theorem CleanOf.le {s : Feed} {c c' : Log KLine} (h : CleanOf s c) (h' : CleanOf
       · have hjn' : j = n := by omega
         subst hjn'
         cases hk : c.get j with
-        | some k => exact (h.step h' ih hk).symm
+        | some k => exact (h.step h' hc hc' ih hk).symm
         | none =>
           cases hk' : c'.get j with
           | none => rfl
           | some k' =>
-            have := h'.step h (fun i hi => (ih i hi).symm) hk'
+            have := h'.step h hc' hc (fun i hi => (ih i hi).symm) hk'
             rw [hk] at this
             cases this
   intro n k hk
   rw [← hall (n + 1) n (by omega)]
   exact hk
 
+/-- Two well-formed k-line streams of the same bars are one. -/
+theorem Valid.eq_of_bars {c c' : Log KLine} (h : Valid c) (h' : Valid c')
+    (hc : ∀ n k, c.get n = some k → ∃ m k', c'.get m = some k' ∧ barOf k' = barOf k)
+    (hc' : ∀ n k, c'.get n = some k → ∃ m k', c.get m = some k' ∧ barOf k' = barOf k) : c = c' :=
+  Poset.antisymm (h.le_of_bars h' hc hc') (h'.le_of_bars h hc' hc)
+
 /-- A feed has one clean data at most. -/
 theorem CleanOf.unique {s : Feed} {c c' : Log KLine} (h : CleanOf s c) (h' : CleanOf s c') : c = c' :=
-  Poset.antisymm (h.le h') (h'.le h)
+  h.valid.eq_of_bars h'.valid
+    (fun n k hk => h'.complete _ (h.last n k hk) (keeps_barOf (h.valid.keeps n k hk)))
+    (fun n k hk => h.complete _ (h'.last n k hk) (keeps_barOf (h'.valid.keeps n k hk)))
 
 /-- The feed of the one statement `⟨b, t⟩`. -/
 def one (b : Bar) (t : Nat) : Feed := Log.ofList [⟨b, t⟩]
@@ -733,13 +755,15 @@ theorem construct_not_process :
 The raw topic is the log of acquisition's records: the vendor's statements as read, and watermarks
 (`Record`). The settling rule gives, of each window, its last version read by the first watermark at
 or after the window's end plus the settling delay `d`, if it keeps market's rules (`settle`; as a
-process, `settleP`). On any raw topic, endless ones among them, it gives a clean k-line stream
-(`settleP_valid`). With a period above 0: of a finite raw topic with no late word, it gives exactly the last words that keep
-market's rules on the windows a due watermark has been read for (`settle_settled`); of one on time,
-the clean data (`settle_clean`, `settleP_clean`), which is what `construct` makes
+process, `settleP`). On any raw topic, endless ones among them, it gives a well-formed k-line stream
+(`settleP_valid`); with a period above 0 that stream is the raw topic's semi-clean series
+(`settleP_semiClean`, below), not its clean data. With a period above 0, too: of a finite raw topic
+with no late word, it gives exactly the last
+words that keep market's rules on the windows a due watermark has been read for (`settle_settled`); of
+one on time, the clean data (`settle_clean`, `settleP_clean`), which is what `construct` makes
 (`settle_eq_construct`); and it gives whatever a rule that gives the clean data of every raw topic on
-time gives (`settle_earliest`). A settled window said again, changed, makes it differ from the clean
-data (`settle_late`); no process gives the clean data of every finite raw topic (`no_process_raw`), and
+time gives (`settle_earliest`). A window already in the settled series, said again, changed, once
+begun, makes it differ from the clean data (`settle_late`); no process gives the clean data of every finite raw topic (`no_process_raw`), and
 none is both live and final (`no_live_final`). -/
 
 /-- A record of the raw topic: a statement of the vendor, as read, or a watermark. -/
@@ -940,12 +964,12 @@ theorem good_foldl (p d : Nat) (r : List Record) {σ : Settling} (h : σ.Good p 
   | nil => exact h
   | cons x r ih => exact ih (good_step h x)
 
-/-- The settled series of a finite list of records is a clean k-line stream. -/
+/-- The settled series of a finite list of records is a well-formed k-line stream. -/
 theorem settle_valid (p d : Nat) (l : List Record) : Valid (Log.ofList (settle p d l)) :=
   let h := good_foldl p d l (good_init p d)
   { index := h.index, ascending := h.ascending, keeps := h.keeps }
 
-/-- The limit of a chain of clean k-line streams is one. -/
+/-- The limit of a chain of well-formed k-line streams is one. -/
 theorem Valid.sup (c : Chain (Log KLine)) (h : ∀ i, Valid (c i)) : Valid (Domain.sup c) where
   index n k hk := by
     obtain ⟨i, hi⟩ := (Log.get_sup c n k).mp hk
@@ -959,7 +983,7 @@ theorem Valid.sup (c : Chain (Log KLine)) (h : ∀ i, Valid (c i)) : Valid (Doma
     obtain ⟨i, hi⟩ := (Log.get_sup c n k).mp hk
     exact (h i).keeps n k hi
 
-/-- Whatever the raw topic holds, the settling rule gives a clean k-line stream. -/
+/-- Whatever the raw topic holds, the settling rule gives a well-formed k-line stream. -/
 theorem settleP_valid (p d : Nat) (s : Log Record) : Valid (settleP p d s) :=
   Valid.sup _ fun k => settle_valid p d (Log.toList s k)
 
@@ -1188,8 +1212,8 @@ theorem settle_eq_construct {p d : Nat} (hp : 0 < p) {l : List Record} (h : OnTi
     Log.ofList (settle p d l) = Log.ofList (construct (feedOf l)) :=
   (settle_clean hp h).unique (cleanOf_construct (feedOf l))
 
-/-- A bar of a window already in the settled series, said again changed, makes the settled series no
-longer the clean data. -/
+/-- A bar of a window already in the settled series, said again changed, read once its window had
+begun, makes the settled series no longer the clean data. -/
 theorem settle_late {p d : Nat} {l : List Record} {b b' : Bar} (t : Nat)
     (hin : ∃ (i : Nat) (k : KLine), (settle p d l)[i]? = some k ∧ barOf k = b) (hd : b'.date = b.date)
     (hne : b' ≠ b) (hb' : (⟨b', t⟩ : Statement).begun = true) :
@@ -1367,5 +1391,451 @@ theorem no_live_final (p d : Nat) (P : Process (Log Record) (Log KLine))
     hlive l hnl b₀ hlw ⟨by decide, by decide, by decide⟩ ⟨_, by simp [l], Nat.le_refl _⟩
   rw [final_gives_nothing_raw P hfinal l n] at hk
   cases hk
+
+/-! ## The semi-clean series
+
+No process gives the clean data (`no_process`, `no_process_raw`): whatever a process gives as a
+window's bar, the vendor may say that window again, changed. What a process can give is each window's
+bar as known at a moment the raw topic itself marks: the first watermark due for the window, at its
+end plus the settling delay `d`, the first moment acquisition has read everything up to then. The
+vendor's last word on a window as of that moment is its settled word (`SettledWord`); a window has one
+at most (`SettledWord.unique`). The semi-clean series of a raw topic is the well-formed k-line stream
+holding, of each window whose settled word keeps market's rules, that word (`SemiCleanOf`), defined, as
+the clean data is, apart from any rule; a raw topic has one at most (`SemiCleanOf.unique`).
+
+A settled word stays one as more is read (`SettledWord.mono`). With a period above 0: the settling
+process gives the semi-clean series of every raw topic, finite or endless, whatever is said late
+(`settleP_semiClean`), and every process that does gives what it gives (`semiClean_iff`). On a finite
+raw topic on time, the semi-clean series is the clean data (`SemiCleanOf.clean`). On any finite raw
+topic, a window a due watermark has been read for, of which nothing is said once begun after such a
+watermark, has its settled word as its last word (`settledWord_iff_lastWord`), and so the same bar in
+the semi-clean series as in the clean data (`SemiCleanOf.bar_iff`). As bars, the two differ only on
+the windows not yet settled and on the windows spoken of, once begun, after a watermark due for them.
+As k-lines they may differ after such a window too: a k-line's `index` is its place, and a window
+first spoken of late, its last word keeping market's rules, can move the places of the windows after it
+in the clean data. -/
+
+theorem feedOf_append (a b : List Record) : feedOf (a ++ b) = feedOf a ++ feedOf b := by
+  simp [feedOf, List.filterMap_append]
+
+/-- `b` is the vendor's settled word on its window in the raw topic `r`: `r` begins with the records
+`l` and then a watermark `t` due for `b`'s window, no watermark of `l` is due for it, and `b` is the
+vendor's last word on its window in the statements of `l`. -/
+def SettledWord (p d : Nat) (r : Log Record) (b : Bar) : Prop :=
+  ∃ l t, Log.ofList (l ++ [Record.mark t]) ≤ r ∧ due p d b ≤ t ∧
+    (∀ t', Record.mark t' ∈ l → t' < due p d b) ∧ LastWord (Log.ofList (feedOf l)) b
+
+/-- Two prefixes of a raw topic, each ending at a watermark at or after `u`, with none at or after `u`
+before it, are one. -/
+theorem prefix_mark_unique {r : Log Record} {u t t' : Nat} {l l' : List Record}
+    (h : Log.ofList (l ++ [Record.mark t]) ≤ r) (h' : Log.ofList (l' ++ [Record.mark t']) ≤ r)
+    (ht : u ≤ t) (ht' : u ≤ t') (hl : ∀ s, Record.mark s ∈ l → s < u)
+    (hl' : ∀ s, Record.mark s ∈ l' → s < u) : l = l' := by
+  have key : ∀ {l l' : List Record} {t t' : Nat}, Log.ofList (l ++ [Record.mark t]) ≤ r →
+      Log.ofList (l' ++ [Record.mark t']) ≤ r → u ≤ t → (∀ s, Record.mark s ∈ l' → s < u) →
+      ¬ l.length < l'.length := by
+    intro l l' t t' h h' ht hl' hlt
+    have h1 : r.get l.length = some (Record.mark t) := h _ _ List.getElem?_concat_length
+    have hx : (l' ++ [Record.mark t'])[l.length]? = some l'[l.length] := by
+      rw [List.getElem?_append_left hlt]
+      exact List.getElem?_eq_getElem hlt
+    have h2 : r.get l.length = some l'[l.length] := h' _ _ hx
+    rw [h1] at h2
+    have hmem : Record.mark t ∈ l' := by
+      rw [Option.some.inj h2]
+      exact List.mem_of_getElem? (List.getElem?_eq_getElem hlt)
+    exact absurd (hl' t hmem) (Nat.not_lt.mpr ht)
+  have hlen : l.length = l'.length := by
+    rcases Nat.lt_trichotomy l.length l'.length with hlt | heq | hgt
+    · exact absurd hlt (key h h' ht hl')
+    · exact heq
+    · exact absurd hgt (key h' h ht' hl)
+  apply List.ext_getElem?
+  intro n
+  by_cases hn : n < l.length
+  · have hn' : n < l'.length := by omega
+    have ha : (l ++ [Record.mark t])[n]? = some l[n] := by
+      rw [List.getElem?_append_left hn]
+      exact List.getElem?_eq_getElem hn
+    have hb : (l' ++ [Record.mark t'])[n]? = some l'[n] := by
+      rw [List.getElem?_append_left hn']
+      exact List.getElem?_eq_getElem hn'
+    rw [List.getElem?_eq_getElem hn, List.getElem?_eq_getElem hn']
+    exact (h _ _ ha).symm.trans (h' _ _ hb)
+  · rw [List.getElem?_eq_none_iff.mpr (show l.length ≤ n by omega),
+      List.getElem?_eq_none_iff.mpr (show l'.length ≤ n by omega)]
+
+/-- A window has one settled word at most. -/
+theorem SettledWord.unique {p d : Nat} {r : Log Record} {b b' : Bar} (h : SettledWord p d r b)
+    (h' : SettledWord p d r b') (hd : b.date = b'.date) : b = b' := by
+  obtain ⟨l, t, hle, ht, hl, hlw⟩ := h
+  obtain ⟨l', t', hle', ht', hl', hlw'⟩ := h'
+  have hu : due p d b' = due p d b := by unfold due; rw [hd]
+  rw [hu] at ht' hl'
+  obtain rfl := prefix_mark_unique hle hle' ht ht' hl hl'
+  exact LastWord.unique hlw hlw' hd
+
+/-- A settled word stays one as more is read: what is read after the first watermark due for its window
+does not change it. -/
+theorem SettledWord.mono {p d : Nat} {r r' : Log Record} {b : Bar} (h : SettledWord p d r b)
+    (hr : r ≤ r') : SettledWord p d r' b := by
+  obtain ⟨l, t, hle, ht, hl, hlw⟩ := h
+  exact ⟨l, t, Poset.trans hle hr, ht, hl, hlw⟩
+
+/-- The semi-clean series of the raw topic `r`, of period `p` and settling delay `d`: a well-formed
+k-line stream each of whose k-lines is the vendor's settled word on its window, holding each settled
+word that keeps market's rules. A window whose settled word breaks them has no k-line in it. -/
+structure SemiCleanOf (p d : Nat) (r : Log Record) (c : Log KLine) : Prop where
+  /-- it is a well-formed k-line stream -/
+  valid : Valid c
+  /-- each of its k-lines is the vendor's settled word on its window -/
+  settled : ∀ n k, c.get n = some k → SettledWord p d r (barOf k)
+  /-- each settled word that keeps market's rules is one of its k-lines -/
+  complete : ∀ b, SettledWord p d r b → (b.kline 0).Keeps → ∃ n k, c.get n = some k ∧ barOf k = b
+
+/-- A raw topic has one semi-clean series at most. -/
+theorem SemiCleanOf.unique {p d : Nat} {r : Log Record} {c c' : Log KLine} (h : SemiCleanOf p d r c)
+    (h' : SemiCleanOf p d r c') : c = c' :=
+  h.valid.eq_of_bars h'.valid
+    (fun n k hk => h'.complete _ (h.settled n k hk) (keeps_barOf (h.valid.keeps n k hk)))
+    (fun n k hk => h.complete _ (h'.settled n k hk) (keeps_barOf (h'.valid.keeps n k hk)))
+
+/-! ### The settling process gives the semi-clean series -/
+
+theorem settledWord_said {p d : Nat} (pre : List Record) (st : Statement) (b : Bar) :
+    SettledWord p d (Log.ofList (pre ++ [Record.said st])) b ↔ SettledWord p d (Log.ofList pre) b := by
+  constructor
+  · rintro ⟨l, t, hle, ht, hl, hlw⟩
+    refine ⟨l, t, ?_, ht, hl, hlw⟩
+    have he := eq_append_of_ofList_le hle
+    rcases List.eq_nil_or_concat ((pre ++ [Record.said st]).drop (l ++ [Record.mark t]).length) with
+      h0 | ⟨D, y, hD⟩
+    · rw [h0, List.append_nil] at he
+      have := (List.append_inj' he rfl).2
+      cases this
+    · rw [hD, List.concat_eq_append, ← List.append_assoc] at he
+      rw [(List.append_inj' he rfl).1]
+      exact Log.ofList_le_append _ _
+  · rintro ⟨l, t, hle, ht, hl, hlw⟩
+    exact ⟨l, t, Poset.trans hle (Log.ofList_le_append _ _), ht, hl, hlw⟩
+
+theorem settledWord_mark {p d : Nat} (pre : List Record) (t : Nat) (b : Bar) :
+    SettledWord p d (Log.ofList (pre ++ [Record.mark t])) b ↔
+      SettledWord p d (Log.ofList pre) b ∨
+        (due p d b ≤ t ∧ (∀ t', Record.mark t' ∈ pre → t' < due p d b) ∧
+          LastWord (Log.ofList (feedOf pre)) b) := by
+  constructor
+  · rintro ⟨l, t₀, hle, ht, hl, hlw⟩
+    have he := eq_append_of_ofList_le hle
+    rcases List.eq_nil_or_concat ((pre ++ [Record.mark t]).drop (l ++ [Record.mark t₀]).length) with
+      h0 | ⟨D, y, hD⟩
+    · rw [h0, List.append_nil] at he
+      obtain ⟨hpl, h2⟩ := List.append_inj' he rfl
+      cases h2
+      subst hpl
+      exact Or.inr ⟨ht, hl, hlw⟩
+    · rw [hD, List.concat_eq_append, ← List.append_assoc] at he
+      refine Or.inl ⟨l, t₀, ?_, ht, hl, hlw⟩
+      rw [(List.append_inj' he rfl).1]
+      exact Log.ofList_le_append _ _
+  · rintro (⟨l, t₀, hle, ht, hl, hlw⟩ | ⟨ht, hl, hlw⟩)
+    · exact ⟨l, t₀, Poset.trans hle (Log.ofList_le_append _ _), ht, hl, hlw⟩
+    · exact ⟨pre, t, Poset.refl _, ht, hl, hlw⟩
+
+/-- What the settling rule's state is after the records `pre`, whatever is said late: its greatest
+watermark; the last word so far on each window its greatest watermark is not due for; and the settled
+words of `pre` that keep market's rules. -/
+structure Settling.Semi (p d : Nat) (pre : List Record) (σ : Settling) : Prop where
+  /-- its watermark is 0 or one of `pre`'s -/
+  markOf : σ.mark = 0 ∨ Record.mark σ.mark ∈ pre
+  /-- and no watermark of `pre` is above it -/
+  markGe : ∀ t, Record.mark t ∈ pre → t ≤ σ.mark
+  /-- its pending bars are the last words so far on the windows its watermark is not due for -/
+  pending : ∀ b, b ∈ σ.pending ↔ σ.mark < due p d b ∧ LastWord (Log.ofList (feedOf pre)) b
+  /-- its settled series holds the settled words of `pre` that keep market's rules -/
+  out : ∀ b, (∃ (i : Nat) (k : KLine), σ.out[i]? = some k ∧ barOf k = b) ↔
+    SettledWord p d (Log.ofList pre) b ∧ (b.kline 0).Keeps
+
+theorem semi_init (p d : Nat) : Settling.init.Semi p d [] where
+  markOf := Or.inl rfl
+  markGe _ h := by cases h
+  pending b := by
+    constructor
+    · intro h
+      cases h
+    · rintro ⟨_, n, st, hst, _⟩
+      cases hst
+  out b := by
+    constructor
+    · rintro ⟨i, k, h, _⟩
+      cases h
+    · rintro ⟨⟨l, t, hle, _⟩, _⟩
+      have := hle l.length (Record.mark t) List.getElem?_concat_length
+      cases this
+
+theorem Settling.Semi.mark_lt {p d : Nat} (hp : 0 < p) {pre : List Record} {σ : Settling}
+    (h : σ.Semi p d pre) (b : Bar) :
+    σ.mark < due p d b ↔ ∀ t, Record.mark t ∈ pre → t < due p d b := by
+  constructor
+  · intro hlt t ht
+    exact Nat.lt_of_le_of_lt (h.markGe t ht) hlt
+  · intro hall
+    rcases h.markOf with h0 | hm
+    · rw [h0]; unfold due; omega
+    · exact hall _ hm
+
+theorem semi_step_said {p d : Nat} {pre : List Record} {σ : Settling} (h : σ.Semi p d pre)
+    (st : Statement) : (σ.step p d (.said st)).Semi p d (pre ++ [.said st]) := by
+  have hmarkOf : σ.mark = 0 ∨ Record.mark σ.mark ∈ pre ++ [.said st] := by
+    rcases h.markOf with h0 | hm
+    · exact Or.inl h0
+    · exact Or.inr (List.mem_append_left _ hm)
+  have hmarkGe : ∀ t, Record.mark t ∈ pre ++ [.said st] → t ≤ σ.mark := by
+    intro t ht
+    rcases List.mem_append.mp ht with ht | ht
+    · exact h.markGe t ht
+    · simp at ht
+  by_cases hacc : st.begun = true ∧ σ.mark < due p d st.bar
+  · have hσ : σ.step p d (.said st) =
+        { σ with pending := st.bar :: σ.pending.filter fun b => b.date != st.bar.date } := by
+      simp only [Settling.step]
+      exact ite_eq_left hacc
+    rw [hσ]
+    refine ⟨hmarkOf, hmarkGe, fun b => ?_, fun b => ?_⟩
+    · show b ∈ st.bar :: σ.pending.filter _ ↔
+        σ.mark < due p d b ∧ LastWord (Log.ofList (feedOf (pre ++ [.said st]))) b
+      rw [feedOf_said, lastWord_snoc_iff, List.mem_cons, List.mem_filter, h.pending]
+      simp only [bne_iff_ne, ne_eq, hacc.1, true_and, true_implies]
+      constructor
+      · rintro (rfl | ⟨⟨h1, h2⟩, h3⟩)
+        · exact ⟨hacc.2, Or.inl rfl⟩
+        · exact ⟨h1, Or.inr ⟨h2, fun hd => h3 hd.symm⟩⟩
+      · rintro ⟨h1, h2 | ⟨h2, h3⟩⟩
+        · exact Or.inl h2.symm
+        · exact Or.inr ⟨⟨h1, h2⟩, fun hd => h3 hd.symm⟩
+    · show (∃ (i : Nat) (k : KLine), σ.out[i]? = some k ∧ barOf k = b) ↔
+        SettledWord p d (Log.ofList (pre ++ [.said st])) b ∧ (b.kline 0).Keeps
+      rw [settledWord_said]
+      exact h.out b
+  · have hσ : σ.step p d (.said st) = σ := by
+      simp only [Settling.step]
+      exact ite_eq_right hacc
+    rw [hσ]
+    refine ⟨hmarkOf, hmarkGe, fun b => ?_, fun b => ?_⟩
+    · rw [h.pending, feedOf_said, lastWord_snoc_iff]
+      constructor
+      · rintro ⟨h1, h2⟩
+        refine ⟨h1, Or.inr ⟨h2, fun hb hd => hacc ⟨hb, ?_⟩⟩⟩
+        unfold due at h1 ⊢
+        rw [hd]
+        exact h1
+      · rintro ⟨h1, ⟨hb, rfl⟩ | ⟨h2, _⟩⟩
+        · exact (hacc ⟨hb, h1⟩).elim
+        · exact ⟨h1, h2⟩
+    · rw [settledWord_said]
+      exact h.out b
+
+theorem semi_step_mark {p d : Nat} (hp : 0 < p) {pre : List Record} {σ : Settling}
+    (h : σ.Semi p d pre) (t : Nat) : (σ.step p d (.mark t)).Semi p d (pre ++ [.mark t]) := by
+  simp only [Settling.step]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · show max σ.mark t = 0 ∨ Record.mark (max σ.mark t) ∈ pre ++ [.mark t]
+    rcases Nat.le_total σ.mark t with hle | hle
+    · rw [Nat.max_eq_right hle]; exact Or.inr (by simp)
+    · rw [Nat.max_eq_left hle]
+      rcases h.markOf with h0 | hm
+      · exact Or.inl h0
+      · exact Or.inr (List.mem_append_left _ hm)
+  · intro t' ht'
+    show t' ≤ max σ.mark t
+    rcases List.mem_append.mp ht' with ht' | ht'
+    · exact Nat.le_trans (h.markGe t' ht') (Nat.le_max_left _ _)
+    · simp at ht'; rw [ht']; exact Nat.le_max_right _ _
+  · intro b
+    show b ∈ σ.pending.filter _ ↔
+      max σ.mark t < due p d b ∧ LastWord (Log.ofList (feedOf (pre ++ [.mark t]))) b
+    rw [feedOf_mark, List.mem_filter, h.pending, Nat.max_lt]
+    simp only [Bool.not_eq_true', decide_eq_false_iff_not, Nat.not_le]
+    exact ⟨fun ⟨⟨h1, h2⟩, h3⟩ => ⟨⟨h1, h3⟩, h2⟩, fun ⟨⟨h1, h3⟩, h2⟩ => ⟨⟨h1, h2⟩, h3⟩⟩
+  · intro b
+    show (∃ i k, (σ.out ++ (settling p d t σ.pending).mapIdx fun i b => b.kline (σ.out.length + i))[i]? =
+        some k ∧ barOf k = b) ↔ SettledWord p d (Log.ofList (pre ++ [.mark t])) b ∧ (b.kline 0).Keeps
+    rw [settledWord_mark]
+    constructor
+    · rintro ⟨i, k, hk, rfl⟩
+      rcases get_out_mark hk with ⟨_, hk⟩ | ⟨_, b', hb', rfl⟩
+      · obtain ⟨h1, h2⟩ := (h.out (barOf k)).mp ⟨i, k, hk, rfl⟩
+        exact ⟨Or.inl h1, h2⟩
+      · obtain ⟨⟨hpend, hdue⟩, hkeeps⟩ := mem_settling.mp (List.mem_of_getElem? hb')
+        obtain ⟨hlt, hlw⟩ := (h.pending b').mp hpend
+        exact ⟨Or.inr ⟨hdue, (h.mark_lt hp b').mp hlt, hlw⟩, hkeeps⟩
+    · rintro ⟨h1 | ⟨hdue, hl, hlw⟩, h2⟩
+      · obtain ⟨i, k, hk, hb⟩ := (h.out b).mpr ⟨h1, h2⟩
+        exact ⟨i, k, by rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp hk).1]; exact hk, hb⟩
+      · have hmem : b ∈ settling p d t σ.pending :=
+          mem_settling.mpr ⟨⟨(h.pending b).mpr ⟨(h.mark_lt hp b).mpr hl, hlw⟩, hdue⟩, h2⟩
+        obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hmem
+        refine ⟨σ.out.length + j, b.kline (σ.out.length + j), ?_, rfl⟩
+        rw [List.getElem?_append_right (by omega), List.getElem?_mapIdx,
+          show σ.out.length + j - σ.out.length = j by omega, hj]
+        rfl
+
+theorem semi_foldl {p d : Nat} (hp : 0 < p) (r : List Record) (pre : List Record) (σ : Settling)
+    (h : σ.Semi p d pre) : (r.foldl (Settling.step p d) σ).Semi p d (pre ++ r) := by
+  induction r generalizing pre σ with
+  | nil => simpa using h
+  | cons x r ih =>
+    simp only [List.foldl_cons]
+    have hx : (σ.step p d x).Semi p d (pre ++ [x]) := by
+      cases x with
+      | said st => exact semi_step_said h st
+      | mark t => exact semi_step_mark hp h t
+    have := ih (pre ++ [x]) _ hx
+    simpa using this
+
+/-- On a finite raw topic, the period above 0, the settling rule gives its semi-clean series, whatever
+is said late. -/
+theorem settle_semiClean {p d : Nat} (hp : 0 < p) (l : List Record) :
+    SemiCleanOf p d (Log.ofList l) (Log.ofList (settle p d l)) := by
+  have hs := semi_foldl hp l [] Settling.init (semi_init p d)
+  simp only [List.nil_append] at hs
+  exact {
+    valid := settle_valid p d l
+    settled := fun n k hk => ((hs.out (barOf k)).mp ⟨n, k, hk, rfl⟩).1
+    complete := fun b hb hk => (hs.out b).mpr ⟨hb, hk⟩ }
+
+/-- A finite list that a log begins with is the log's first messages, as many as it has. -/
+theorem toList_of_ofList_le {α : Type} {r : Log α} {P : List α} (h : Log.ofList P ≤ r) :
+    Log.toList r P.length = P := by
+  apply List.ext_getElem?
+  intro n
+  rw [Log.getElem?_toList]
+  split
+  · next hn =>
+    have hP : P[n]? = some P[n] := List.getElem?_eq_getElem hn
+    rw [hP]
+    exact h n _ hP
+  · next hn => exact (List.getElem?_eq_none_iff.mpr (by omega)).symm
+
+/-- The settling process gives the semi-clean series of every raw topic, finite or endless, the period
+above 0, whatever is said late. -/
+theorem settleP_semiClean {p d : Nat} (hp : 0 < p) (r : Log Record) :
+    SemiCleanOf p d r (settleP p d r) where
+  valid := settleP_valid p d r
+  settled n k hk := by
+    obtain ⟨K, hK⟩ := (Log.ofPrefix_get (settle p d) (settle_extends p d) r n k).mp hk
+    obtain ⟨l, t, hle, ht, hl, hlw⟩ := (settle_semiClean (d := d) hp (Log.toList r K)).settled n k hK
+    exact ⟨l, t, Poset.trans hle (Log.ofList_toList_le r K), ht, hl, hlw⟩
+  complete b hb hk := by
+    obtain ⟨l, t, hle, ht, hl, hlw⟩ := hb
+    have hsw : SettledWord p d (Log.ofList (l ++ [Record.mark t])) b :=
+      ⟨l, t, Poset.refl _, ht, hl, hlw⟩
+    obtain ⟨n, k, hk', hbk⟩ := (settle_semiClean (d := d) hp (l ++ [Record.mark t])).complete b hsw hk
+    refine ⟨n, k, ?_, hbk⟩
+    apply (Log.ofPrefix_get (settle p d) (settle_extends p d) r n k).mpr
+    refine ⟨(l ++ [Record.mark t]).length, ?_⟩
+    rw [toList_of_ofList_le hle]
+    exact hk'
+
+/-- The settling process is the one process that gives the semi-clean series of every raw topic, the
+period above 0. -/
+theorem semiClean_iff {p d : Nat} (hp : 0 < p) (P : Process (Log Record) (Log KLine)) :
+    (∀ r, SemiCleanOf p d r (P r)) ↔ ∀ r, P r = settleP p d r :=
+  ⟨fun h r => (h r).unique (settleP_semiClean hp r),
+    fun h r => by rw [h r]; exact settleP_semiClean hp r⟩
+
+/-! ### How the semi-clean series relates to the clean data -/
+
+/-- On a finite raw topic on time, the period above 0, the semi-clean series is the clean data of the
+vendor's feed. -/
+theorem SemiCleanOf.clean {p d : Nat} (hp : 0 < p) {l : List Record} (h : OnTime p d l)
+    {c : Log KLine} (hc : SemiCleanOf p d (Log.ofList l) c) : CleanOf (Log.ofList (feedOf l)) c := by
+  rw [hc.unique (settle_semiClean hp l)]
+  exact settle_clean hp h
+
+/-- A list of records holding a watermark at or after `u` begins with records holding none, then such
+a watermark. -/
+theorem exists_first_mark (u : Nat) : ∀ (l : List Record), (∃ t, Record.mark t ∈ l ∧ u ≤ t) →
+    ∃ l₀ t rest, l = l₀ ++ [Record.mark t] ++ rest ∧ u ≤ t ∧ ∀ t', Record.mark t' ∈ l₀ → t' < u
+  | [], ⟨_, h, _⟩ => by cases h
+  | x :: l, ⟨t, ht, hu⟩ => by
+    by_cases hx : ∃ t₀, x = Record.mark t₀ ∧ u ≤ t₀
+    · obtain ⟨t₀, rfl, hu₀⟩ := hx
+      exact ⟨[], t₀, l, rfl, hu₀, fun _ h => by cases h⟩
+    · have hl : ∃ t, Record.mark t ∈ l ∧ u ≤ t := by
+        rcases List.mem_cons.mp ht with he | hm
+        · exact (hx ⟨t, he.symm, hu⟩).elim
+        · exact ⟨t, hm, hu⟩
+      obtain ⟨l₀, t₁, rest, rfl, hu₁, hl₀⟩ := exists_first_mark u l hl
+      refine ⟨x :: l₀, t₁, rest, rfl, hu₁, fun t' h' => ?_⟩
+      rcases List.mem_cons.mp h' with he | hm
+      · exact Nat.lt_of_not_le fun hle => hx ⟨t', he.symm, hle⟩
+      · exact hl₀ t' hm
+
+/-- Statements after `F`, none of them of `b`'s window and read once it had begun, leave the last word
+on it as it was. -/
+theorem lastWord_append_of (b : Bar) (G : List Statement) :
+    ∀ (F : List Statement), (∀ st ∈ G, st.begun = true → st.bar.date ≠ b.date) →
+      (LastWord (Log.ofList (F ++ G)) b ↔ LastWord (Log.ofList F) b) := by
+  induction G with
+  | nil => intro F _; rw [List.append_nil]
+  | cons g G ih =>
+    intro F hG
+    have hg := hG g List.mem_cons_self
+    rw [show F ++ g :: G = (F ++ [g]) ++ G by simp,
+      ih (F ++ [g]) (fun st hst => hG st (List.mem_cons_of_mem _ hst)), lastWord_snoc_iff]
+    constructor
+    · rintro (⟨hb, hgb⟩ | ⟨h, _⟩)
+      · exact (hg hb (by rw [hgb])).elim
+      · exact h
+    · intro h
+      exact Or.inr ⟨h, hg⟩
+
+/-- On a finite raw topic, a window a watermark due for it has been read for, of which nothing is said,
+once begun, after such a watermark, has its settled word as its last word. -/
+theorem settledWord_iff_lastWord {p d : Nat} {l : List Record} {b : Bar}
+    (hset : ∃ t, Record.mark t ∈ l ∧ due p d b ≤ t)
+    (hno : ∀ (i j t : Nat) (st : Statement), i < j → l[i]? = some (Record.mark t) → due p d b ≤ t →
+      l[j]? = some (Record.said st) → st.begun = true → st.bar.date ≠ b.date) :
+    SettledWord p d (Log.ofList l) b ↔ LastWord (Log.ofList (feedOf l)) b := by
+  obtain ⟨l₀, t, rest, rfl, ht, hl₀⟩ := exists_first_mark (due p d b) l hset
+  have hfeed : feedOf (l₀ ++ [Record.mark t] ++ rest) = feedOf l₀ ++ feedOf rest := by
+    rw [feedOf_append, feedOf_append, show feedOf [Record.mark t] = [] from rfl, List.append_nil]
+  have hrest : ∀ st ∈ feedOf rest, st.begun = true → st.bar.date ≠ b.date := by
+    intro st hst hb
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp (mem_feedOf.mp hst)
+    have h1 : (l₀ ++ [Record.mark t] ++ rest)[l₀.length]? = some (Record.mark t) := by
+      rw [List.getElem?_append_left (by simp only [List.length_append, List.length_singleton]; omega)]
+      exact List.getElem?_concat_length
+    have h2 : (l₀ ++ [Record.mark t] ++ rest)[l₀.length + 1 + j]? = some (Record.said st) := by
+      rw [List.getElem?_append_right (by simp only [List.length_append, List.length_singleton]; omega),
+        show l₀.length + 1 + j - (l₀ ++ [Record.mark t]).length = j by
+          simp only [List.length_append, List.length_singleton]; omega]
+      exact hj
+    exact hno _ _ t st (by omega) h1 ht h2 hb
+  rw [hfeed, lastWord_append_of b (feedOf rest) (feedOf l₀) hrest]
+  constructor
+  · rintro ⟨l₁, t₁, hle, ht₁, hl₁, hlw⟩
+    have := prefix_mark_unique hle (Log.ofList_le_append (l₀ ++ [Record.mark t]) rest) ht₁ ht hl₁ hl₀
+    rw [this] at hlw
+    exact hlw
+  · intro hlw
+    exact ⟨l₀, t, Log.ofList_le_append _ _, ht, hl₀, hlw⟩
+
+/-- On a finite raw topic, a window a watermark due for it has been read for, of which nothing is said,
+once begun, after such a watermark, has the same bar in the semi-clean series as in the clean data: a
+bar of that window is one of the semi-clean series' exactly when it is one of the clean data's. -/
+theorem SemiCleanOf.bar_iff {p d : Nat} {l : List Record} {c c' : Log KLine} {b : Bar}
+    (hc : SemiCleanOf p d (Log.ofList l) c) (hc' : CleanOf (Log.ofList (feedOf l)) c')
+    (hset : ∃ t, Record.mark t ∈ l ∧ due p d b ≤ t)
+    (hno : ∀ (i j t : Nat) (st : Statement), i < j → l[i]? = some (Record.mark t) → due p d b ≤ t →
+      l[j]? = some (Record.said st) → st.begun = true → st.bar.date ≠ b.date) :
+    (∃ n k, c.get n = some k ∧ barOf k = b) ↔ (∃ n k, c'.get n = some k ∧ barOf k = b) := by
+  have hiff := settledWord_iff_lastWord hset hno
+  constructor
+  · rintro ⟨n, k, hk, rfl⟩
+    exact hc'.complete _ (hiff.mp (hc.settled n k hk)) (keeps_barOf (hc.valid.keeps n k hk))
+  · rintro ⟨n, k, hk, rfl⟩
+    exact hc.complete _ (hiff.mpr (hc'.last n k hk)) (keeps_barOf (hc'.valid.keeps n k hk))
 
 end CleanStream
