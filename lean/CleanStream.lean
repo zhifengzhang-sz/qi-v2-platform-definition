@@ -101,8 +101,13 @@ structure Statement where
   readAt : Nat
 
 /-- The vendor's feed: its statements, in the order they are read. That every log of statements is a
-feed the vendor can give is a modelling choice, not a theorem: the vendor states no limit on when it
-revises a bar, and marks no bar final (`docs/designs/research/stream.md`, features 1, 3 and 7). -/
+feed acquisition can read is a modelling choice, not a theorem: the vendor marks no bar final
+(`docs/designs/research/stream.md`, Part 2), and states no bound on when a bar can change after the
+stream has done with it. The stream re-sends a bar for 15 minutes from the minute it covers
+(feature 1), or from the second for a per-second bar; after that, the history drops a cancelled trade
+some days after the session, the vendor giving no exact number of days, and a published daily file
+can be replaced, no limit on how late being stated (features 6 and 7). Those changes reach a feed
+when the history, or the daily file, is read again. -/
 abbrev Feed := Log Statement
 
 /-- A statement read once its window had begun. One read before is no word of the vendor's: it is the
@@ -761,8 +766,9 @@ process, `settleP`). On any raw topic, endless ones among them, it gives a well-
 with no late word, it gives exactly the last
 words that keep market's rules on the windows a due watermark has been read for (`settle_settled`); of
 one on time, the clean data (`settle_clean`, `settleP_clean`), which is what `construct` makes
-(`settle_eq_construct`); and it gives whatever a rule that gives the clean data of every raw topic on
-time gives (`settle_earliest`). A window already in the settled series, said again, changed, once
+(`settle_eq_construct`); and, of a finite raw topic with no late word, it gives whatever a rule that
+gives the clean data of every finite raw topic on time gives, the same k-line at the same place
+(`settle_earliest`). A window already in the settled series, said again, changed, once
 begun, makes it differ from the clean data (`settle_late`); no process gives the clean data of every finite raw topic (`no_process_raw`), and
 none is both live and final (`no_live_final`). -/
 
@@ -1012,16 +1018,18 @@ theorem mem_feedOf {l : List Record} {st : Statement} : st ∈ feedOf l ↔ Reco
   · intro h
     exact ⟨_, h, rfl⟩
 
-/-- The vendor says nothing of a window once a watermark due for it has been read: of no statement is
-a watermark read before it due. -/
+/-- The vendor says nothing of a window once a watermark due for it has been read: of no statement read
+once its window had begun is a watermark read before it due. A statement read before its window began
+is no word, so it is no late word either, as `LateWord` (below) has it too; the two agree
+(`noLateWord_iff`). -/
 def NoLateWord (p d : Nat) (l : List Record) : Prop :=
   ∀ (i j t : Nat) (st : Statement), i < j → l[i]? = some (Record.mark t) →
-    l[j]? = some (Record.said st) → t < due p d st.bar
+    l[j]? = some (Record.said st) → st.begun = true → t < due p d st.bar
 
 /-- The raw topic is on time: the vendor says nothing of a window once it has settled, and every window
 it speaks of settles. -/
 structure OnTime (p d : Nat) (l : List Record) : Prop where
-  /-- nothing is said of a window once a watermark due for it has been read -/
+  /-- nothing is said of a window, once begun, after a watermark due for it has been read -/
   noLateWord : NoLateWord p d l
   /-- a watermark due for every window spoken of, by a statement read once it had begun, is read -/
   settles : ∀ st, Record.said st ∈ l → st.begun = true → ∃ t, Record.mark t ∈ l ∧ due p d st.bar ≤ t
@@ -1047,12 +1055,9 @@ theorem due_ne_of_date {p d : Nat} {a b : Bar} (h : due p d a ≠ due p d b) : a
   intro hd; unfold due at h; rw [hd] at h; exact h rfl
 
 theorem inv_step_said {p d : Nat} (hp : 0 < p) {pre : List Record} {σ : Settling}
-    (h : σ.Inv p d pre) (st : Statement) (hlate : ∀ t, Record.mark t ∈ pre → t < due p d st.bar) :
+    (h : σ.Inv p d pre) (st : Statement)
+    (hlate : st.begun = true → ∀ t, Record.mark t ∈ pre → t < due p d st.bar) :
     (σ.step p d (.said st)).Inv p d (pre ++ [.said st]) := by
-  have hlt : σ.mark < due p d st.bar := by
-    rcases h.markOf with h0 | hm
-    · rw [h0]; unfold due; omega
-    · exact hlate _ hm
   have hmarkOf : σ.mark = 0 ∨ Record.mark σ.mark ∈ pre ++ [.said st] := by
     rcases h.markOf with h0 | hm
     · exact Or.inl h0
@@ -1063,7 +1068,11 @@ theorem inv_step_said {p d : Nat} (hp : 0 < p) {pre : List Record} {σ : Settlin
     · exact h.markGe t ht
     · simp at ht
   by_cases hb : st.begun = true
-  · simp only [Settling.step, hb, hlt, and_self, ↓reduceIte]
+  · have hlt : σ.mark < due p d st.bar := by
+      rcases h.markOf with h0 | hm
+      · rw [h0]; unfold due; omega
+      · exact hlate hb _ hm
+    simp only [Settling.step, hb, hlt, and_self, ↓reduceIte]
     refine ⟨hmarkOf, hmarkGe, fun b => ?_, fun b => ?_⟩
     · show b ∈ st.bar :: σ.pending.filter _ ↔ _
       rw [feedOf_said, mem_lastWords_snoc, List.mem_cons, List.mem_filter, h.pending]
@@ -1153,12 +1162,13 @@ theorem inv_foldl {p d : Nat} (hp : 0 < p) (r : List Record) (pre : List Record)
     have hx : (σ.step p d x).Inv p d (pre ++ [x]) := by
       cases x with
       | said st =>
-        refine inv_step_said hp h st fun t ht => ?_
+        refine inv_step_said hp h st fun hb t ht => ?_
         obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp ht
         have hil := (List.getElem?_eq_some_iff.mp hi).1
         apply hl i pre.length t st hil
         · rw [List.getElem?_append_left hil]; exact hi
         · rw [List.getElem?_append_right (Nat.le_refl _)]; simp
+        · exact hb
       | mark t => exact inv_step_mark h t
     have := ih (pre ++ [x]) _ hx (by simpa using hl)
     simpa using this
@@ -1260,11 +1270,11 @@ theorem correct_waits {p d : Nat} (P : Process (Log Record) (Log KLine))
   let M := bound p d (feedOf l ++ [⟨b', b'.date⟩])
   let l' := l ++ [Record.said ⟨b', b'.date⟩, Record.mark M]
   have hon : OnTime p d l' := by
-    refine ⟨fun i j t st hij hi hj => ?_, fun st hst _ => ?_⟩
+    refine ⟨fun i j t st hij hi hj hbg => ?_, fun st hst _ => ?_⟩
     · by_cases hjl : j < l.length
       · rw [List.getElem?_append_left hjl] at hj
         rw [List.getElem?_append_left (by omega)] at hi
-        exact hl i j t st hij hi hj
+        exact hl i j t st hij hi hj hbg
       · rw [List.getElem?_append_right (by omega)] at hj
         have hj' : j - l.length = 0 := by
           match h : j - l.length with
@@ -1306,7 +1316,7 @@ theorem settle_earliest {p d : Nat} (hp : 0 < p) (P : Process (Log Record) (Log 
   obtain ⟨t, ht, hdue⟩ := correct_waits P hP hl hk
   let l'' := l ++ [Record.mark (bound p d (feedOf l))]
   have hon : OnTime p d l'' := by
-    refine ⟨fun i j t' st hij hi hj => ?_, fun st hst _ => ?_⟩
+    refine ⟨fun i j t' st hij hi hj hbg => ?_, fun st hst _ => ?_⟩
     · have hjl : j < l.length := by
         apply Classical.byContradiction
         intro hjl
@@ -1316,7 +1326,7 @@ theorem settle_earliest {p d : Nat} (hp : 0 < p) (P : Process (Log Record) (Log 
         | _ + 1 => rw [h] at hj; simp at hj
       rw [List.getElem?_append_left hjl] at hj
       rw [List.getElem?_append_left (by omega)] at hi
-      exact hl i j t' st hij hi hj
+      exact hl i j t' st hij hi hj hbg
     · refine ⟨bound p d (feedOf l), by simp [l''], le_bound ?_⟩
       rcases List.mem_append.mp hst with hst | hst
       · exact mem_feedOf.mpr hst
@@ -1378,7 +1388,7 @@ theorem no_live_final (p d : Nat) (P : Process (Log Record) (Log KLine))
       (∃ t, Record.mark t ∈ l ∧ due p d b ≤ t) →
         ∃ n k, (P (Log.ofList l)).get n = some k ∧ barOf k = b) : False := by
   let l := [Record.said ⟨b₀, t₀⟩, Record.mark (due p d b₀)]
-  have hnl : NoLateWord p d l := fun i j t st hij hi hj => by
+  have hnl : NoLateWord p d l := fun i j t st hij hi hj _ => by
     match j, hj with
     | 0, _ => omega
     | 1, hj => simp [l] at hj
@@ -1837,5 +1847,166 @@ theorem SemiCleanOf.bar_iff {p d : Nat} {l : List Record} {c c' : Log KLine} {b 
     exact hc'.complete _ (hiff.mp (hc.settled n k hk)) (keeps_barOf (hc.valid.keeps n k hk))
   · rintro ⟨n, k, hk, rfl⟩
     exact hc.complete _ (hiff.mpr (hc'.last n k hk)) (keeps_barOf (hc'.valid.keeps n k hk))
+
+/-! ### What a larger delay gives, and what a reader of the series knows
+
+A late word is a statement, read once its window had begun, written after a watermark due for its
+window (`LateWord`). Its window has a cut, the first watermark due for it, a due watermark being read
+before it, and it comes after that cut, so no settled word is taken from its record
+(`LateWord.after_cut`); and a statement read once begun after its own window's cut is one
+(`LateWord.of_cut`). A finite raw topic has none exactly when it has no late word as `NoLateWord`
+says (`noLateWord_iff`). With a larger settling delay, a window's cut is no earlier (`cut_le`), and a
+late word is a late word under every delay at or below it (`LateWord.mono`): a larger delay adds no
+late word. A window dated before a k-line of the semi-clean series has had a watermark due for it
+read (`SemiCleanOf.mark_before`). So which bar, if any, is its settled word does not change as more
+is read (`SemiCleanOf.settled_before`), nor whether it has a k-line in the semi-clean series
+(`SemiCleanOf.bar_before`). -/
+
+/-- The record at position `j` of the raw topic `r` is a late word: a statement, read once its window
+had begun, after a watermark due for its window. -/
+def LateWord (p d : Nat) (r : Log Record) (j : Nat) : Prop :=
+  ∃ i t st, i < j ∧ r.get i = some (Record.mark t) ∧ r.get j = some (Record.said st) ∧
+    st.begun = true ∧ due p d st.bar ≤ t
+
+/-- A late word comes after its window's cut, the first watermark due for its window: if `r` begins
+with `l` and then a watermark, none of `l` due for the late word's window, the late word is after `l`.
+A settled word is the last word among the statements of `l` (`SettledWord`), so none is taken from a
+late word's record; its bar can still be the settled word, if the same bar was said before the cut. -/
+theorem LateWord.after_cut {p d : Nat} {r : Log Record} {j : Nat} {st : Statement}
+    (hj : r.get j = some (Record.said st)) (h : LateWord p d r j) {l : List Record} {t : Nat}
+    (hle : Log.ofList (l ++ [Record.mark t]) ≤ r)
+    (hl : ∀ s, Record.mark s ∈ l → s < due p d st.bar) : l.length < j := by
+  obtain ⟨i, t', st', hij, hi, hj', _, ht'⟩ := h
+  rw [hj] at hj'
+  simp only [Option.some.injEq, Record.said.injEq] at hj'
+  subst hj'
+  apply Nat.lt_of_not_le
+  intro hjl
+  have hil : i < l.length := by omega
+  have hx : (l ++ [Record.mark t])[i]? = some l[i] := by
+    rw [List.getElem?_append_left hil]
+    exact List.getElem?_eq_getElem hil
+  have h2 : r.get i = some l[i] := hle _ _ hx
+  rw [hi] at h2
+  have hmem : Record.mark t' ∈ l := by
+    rw [Option.some.inj h2]
+    exact List.mem_of_getElem? (List.getElem?_eq_getElem hil)
+  exact absurd (hl t' hmem) (Nat.not_lt.mpr ht')
+
+/-- A statement read once its window had begun, after a watermark due for its window, its cut among
+them, is a late word. -/
+theorem LateWord.of_cut {p d : Nat} {r : Log Record} {j : Nat} {st : Statement}
+    (hj : r.get j = some (Record.said st)) (hb : st.begun = true) {l : List Record} {t : Nat}
+    (hle : Log.ofList (l ++ [Record.mark t]) ≤ r) (ht : due p d st.bar ≤ t) (hlj : l.length < j) :
+    LateWord p d r j :=
+  ⟨l.length, t, st, hlj, hle _ _ List.getElem?_concat_length, hj, hb, ht⟩
+
+/-- A finite raw topic has no late word, as `NoLateWord` says, exactly when no record of it is a
+late word. -/
+theorem noLateWord_iff {p d : Nat} {l : List Record} :
+    NoLateWord p d l ↔ ∀ j, ¬ LateWord p d (Log.ofList l) j := by
+  constructor
+  · rintro h j ⟨i, t, st, hij, hi, hj, hb, ht⟩
+    exact absurd ht (Nat.not_le.mpr (h i j t st hij hi hj hb))
+  · intro h i j t st hij hi hj hb
+    apply Nat.lt_of_not_le
+    intro ht
+    exact h j ⟨i, t, st, hij, hi, hj, hb, ht⟩
+
+/-- A late word under a settling delay is a late word under every delay at or below it. -/
+theorem LateWord.mono {p d d' : Nat} (hd : d ≤ d') {r : Log Record} {j : Nat}
+    (h : LateWord p d' r j) : LateWord p d r j := by
+  obtain ⟨i, t, st, hij, hi, hj, hb, ht⟩ := h
+  exact ⟨i, t, st, hij, hi, hj, hb, by unfold due at ht ⊢; omega⟩
+
+/-- With a larger settling delay, a window's cut is no earlier: if `r` begins with `l` and then a
+watermark, none of `l` due for `b`'s window under the delay `d`, then every watermark of `r` due for
+it under a delay `d'` at or above `d` is at or after that position. -/
+theorem cut_le {p d d' : Nat} (hd : d ≤ d') {r : Log Record} {b : Bar} {l l' : List Record}
+    {t t' : Nat} (h : Log.ofList (l ++ [Record.mark t]) ≤ r)
+    (hl : ∀ s, Record.mark s ∈ l → s < due p d b)
+    (h' : Log.ofList (l' ++ [Record.mark t']) ≤ r) (ht' : due p d' b ≤ t') :
+    l.length ≤ l'.length := by
+  apply Nat.le_of_not_lt
+  intro hlt
+  have h1 : r.get l'.length = some (Record.mark t') := h' _ _ List.getElem?_concat_length
+  have hx : (l ++ [Record.mark t])[l'.length]? = some l[l'.length] := by
+    rw [List.getElem?_append_left hlt]
+    exact List.getElem?_eq_getElem hlt
+  have h2 : r.get l'.length = some l[l'.length] := h _ _ hx
+  rw [h1] at h2
+  have hmem : Record.mark t' ∈ l := by
+    rw [Option.some.inj h2]
+    exact List.mem_of_getElem? (List.getElem?_eq_getElem hlt)
+  have := hl t' hmem
+  unfold due at this ht'
+  omega
+
+/-- A settled word in a raw topic that `r` begins is one in `r` already, once `r` holds a watermark due
+for its window: the cut is no later than that watermark. -/
+theorem SettledWord.of_mark {p d : Nat} {r r' : Log Record} {b : Bar} (hr : r ≤ r') {i t : Nat}
+    (hi : r.get i = some (Record.mark t)) (ht : due p d b ≤ t) (h : SettledWord p d r' b) :
+    SettledWord p d r b := by
+  obtain ⟨l, t', hle, ht', hl, hlw⟩ := h
+  have hlen : l.length ≤ i := by
+    apply Nat.le_of_not_lt
+    intro hlt
+    have h1 : r'.get i = some (Record.mark t) := hr _ _ hi
+    have hx : (l ++ [Record.mark t'])[i]? = some l[i] := by
+      rw [List.getElem?_append_left hlt]
+      exact List.getElem?_eq_getElem hlt
+    have h2 : r'.get i = some l[i] := hle _ _ hx
+    rw [h1] at h2
+    have hmem : Record.mark t ∈ l := by
+      rw [Option.some.inj h2]
+      exact List.mem_of_getElem? (List.getElem?_eq_getElem hlt)
+    exact absurd (hl t hmem) (Nat.not_lt.mpr ht)
+  refine ⟨l, t', ?_, ht', hl, hlw⟩
+  intro m x hm
+  change (l ++ [Record.mark t'])[m]? = some x at hm
+  have hm' : m < (l ++ [Record.mark t']).length := by
+    apply Nat.lt_of_not_le
+    intro hc
+    rw [List.getElem?_eq_none_iff.mpr hc] at hm
+    cases hm
+  simp only [List.length_append, List.length_singleton] at hm'
+  obtain ⟨y, hy⟩ := Option.ne_none_iff_exists'.mp (Log.get_ne_none_of_le hi (show m ≤ i by omega))
+  have h1 : r'.get m = some y := hr _ _ hy
+  have h2 : r'.get m = some x := hle _ _ hm
+  rw [h1] at h2
+  rw [hy, h2]
+
+/-- A window dated before a k-line of the semi-clean series has had a watermark due for it read. -/
+theorem SemiCleanOf.mark_before {p d : Nat} {r : Log Record} {c : Log KLine}
+    (hc : SemiCleanOf p d r c) {n : Nat} {k : KLine} (hk : c.get n = some k) {b : Bar}
+    (hb : b.date < k.date) : ∃ i t, r.get i = some (Record.mark t) ∧ due p d b ≤ t := by
+  obtain ⟨l, t, hle, ht, _, _⟩ := hc.settled n k hk
+  refine ⟨l.length, t, hle _ _ List.getElem?_concat_length, ?_⟩
+  unfold due at ht ⊢
+  rw [barOf_date] at ht
+  omega
+
+/-- Which bar, if any, is the settled word on a window dated before a k-line of the semi-clean series
+does not change as more is read: a bar of that window is the settled word in a raw topic that `r`
+begins exactly when it is in `r`. -/
+theorem SemiCleanOf.settled_before {p d : Nat} {r r' : Log Record} {c : Log KLine}
+    (hc : SemiCleanOf p d r c) {n : Nat} {k : KLine} (hk : c.get n = some k) {b : Bar}
+    (hb : b.date < k.date) (hr : r ≤ r') : SettledWord p d r' b ↔ SettledWord p d r b := by
+  obtain ⟨i, t, hi, ht⟩ := hc.mark_before hk hb
+  exact ⟨SettledWord.of_mark hr hi ht, fun h => h.mono hr⟩
+
+/-- Whether a window dated before a k-line of the semi-clean series has a k-line in it does not change
+as more is read: a bar of that window is one of the semi-clean series' of a raw topic that `r` begins
+exactly when it is one of `c`'s. -/
+theorem SemiCleanOf.bar_before {p d : Nat} {r r' : Log Record} {c c' : Log KLine}
+    (hc : SemiCleanOf p d r c) (hc' : SemiCleanOf p d r' c') (hr : r ≤ r') {n : Nat} {k : KLine}
+    (hk : c.get n = some k) {b : Bar} (hb : b.date < k.date) :
+    (∃ m k', c'.get m = some k' ∧ barOf k' = b) ↔ (∃ m k', c.get m = some k' ∧ barOf k' = b) := by
+  have hiff := hc.settled_before hk hb hr
+  constructor
+  · rintro ⟨m, k', hk', rfl⟩
+    exact hc.complete _ (hiff.mp (hc'.settled m k' hk')) (keeps_barOf (hc'.valid.keeps m k' hk'))
+  · rintro ⟨m, k', hk', rfl⟩
+    exact hc'.complete _ (hiff.mpr (hc.settled m k' hk')) (keeps_barOf (hc.valid.keeps m k' hk'))
 
 end CleanStream

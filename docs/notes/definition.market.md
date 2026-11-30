@@ -36,7 +36,7 @@ The first two rows are bars of the sample feed (`lean/CleanStream.lean`): `b₀`
 | k6 | 5 | 1970-01-21 | 100.60 | 100.90 | 100.50 | 100.80 | 6000 | none |
 
 - k2's low is above its high, and it breaks `range`: proved, `CleanStream.sample_broken`.
-- The other rows follow from the comparisons of IEEE 754 doubles. They are read, not evaluated.
+- Every row was evaluated in Lean against this module: `broken` gives the names shown, by `#eval`, and by `decide` for k4, k5 and o2. That file is not kept.
 - k5: a comparison with NaN is false, so a NaN price breaks `range` as well as `finite`.
 - k4: +∞ is above every finite price, so it keeps `range`. Only `finite` catches it.
 - k6: its date is `t₀` divided by 1000. A value divided as if it were seconds decodes to 1970 (`docs/designs/research/stream.md`, feature 9). No rule reads the date, so it keeps them all. What such a date does to the semi-clean series: `docs/notes/definition.semi-clean.md`, point 8.

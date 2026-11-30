@@ -144,6 +144,9 @@ The design states the same in words: `docs/designs/acquisition.md`, The semi-cle
   - On a finite raw topic that is on time, it is the clean data (`SemiCleanOf.clean`).
   - Otherwise, as bars, it differs from the clean data only on windows not yet settled and on windows spoken of late (`settledWord_iff_lastWord`, `SemiCleanOf.bar_iff`).
   - As k-lines it can also differ in the places after a late window.
+- A late word comes after its window's cut, so no settled word is taken from it (`LateWord.after_cut`); a statement read once begun after the cut is one (`LateWord.of_cut`); a finite raw topic has none exactly when `NoLateWord` holds (`noLateWord_iff`).
+- A larger delay adds no late word (`cut_le`, `LateWord.mono`).
+- A window dated before a k-line of the series is settled, and whether it has a k-line in the series is final (`SemiCleanOf.mark_before`, `SemiCleanOf.settled_before`, `SemiCleanOf.bar_before`).
 
 ## Points for discussion
 
@@ -165,7 +168,7 @@ Each point gives what the definition does, the evidence, the reading, and what i
 - **What no `d` removes.** The vendor's revisions in the history have no limit: cancels days later, splits at any time, daily files replaced (features 6 to 8). They reach the raw topic only when acquisition reads the history again, and no `d` puts them before the cut. So `d` removes the stream's re-sends from the corrections; it never removes the history's.
 - **The cost.** Every k-line is at least `d` late. Before a window settles, its versions are its bar still forming, which the chart reads (the design, Route 2, The settled series). Market's contract has `OngoingKLine` for those.
 - **A problem this shows in the contract.** Before a window settles, the place its bar will take is not known, so `OngoingKLine.index` cannot be promised: `docs/notes/definition.market.md`, point 3.
-- **Not in the Lean yet.** If `d ≤ d'`, each window's cut under `d'` is at or after its cut under `d`. So every late word under `d'` is late under `d`. This states what a larger `d` gives.
+- **What a larger `d` gives.** If `d ≤ d'`, each window's cut under `d'` is at or after its cut under `d` (`cut_le`), and every late word under `d'` is late under `d` (`LateWord`, `LateWord.mono`): a larger `d` adds no late word.
 
 ### 3. "Last" is by position in the log, not by `readAt`
 
@@ -199,7 +202,7 @@ Each point gives what the definition does, the evidence, the reading, and what i
   - it has a settled word, which breaks the rules.
 - **Which can change.** Only the first. The second becomes a late first word, a correction, if the vendor ever speaks of the window.
 - **The second is the common one.** A quiet minute, a closed market and a lost message all look like it (features 4 and 5).
-- **What a reader can tell from the series alone. Not in the Lean yet.** Any window dated before the series' last k-line is settled: its `due` is below that k-line's, so a watermark due for it has been read. Its absence is final in this version of the stream. After the last k-line, a reader cannot tell the first case from the others: a quiet hour and a stalled acquisition look the same.
+- **What a reader can tell from the series alone.** Any window dated before a k-line of the series is settled: its `due` is below that k-line's, so a watermark due for it has been read (`SemiCleanOf.mark_before`). Which bar, if any, is its settled word, and whether it has a k-line in the series, do not change as more is read (`SemiCleanOf.settled_before`, `SemiCleanOf.bar_before`): its absence is final in this version of the stream. After the last k-line, a reader cannot tell the first case from the others: a watermark that settles only windows with no settled word keeping market's rules adds no k-line, so a quiet hour and a stalled acquisition look the same.
 - **For the next task.** The refused bars separate the third case, and the corrections a late first word. How far settling has gone is told by the watermarks, which are in the raw topic and not in the series: something must give it to a reader of the series.
 
 ### 7. The period above 0
@@ -212,7 +215,7 @@ Each point gives what the definition does, the evidence, the reading, and what i
 
 - **The error.** A timestamp read in the wrong unit dates a bar in 1970, or far in the future (feature 9).
 - **What `begun` catches.** The far-future date alone: it is after its `readAt`. A bar dated 1970 passes, as its date is before its `readAt`.
-- **The semi-clean series, after the first watermark.** A window dated 1970 has a `due` long past, so its cut is the raw topic's first watermark. A statement of it written after that watermark is a late word, and is not taken.
+- **The semi-clean series, after the first watermark.** A window dated 1970 has a `due` long past, so its cut is the raw topic's first watermark. A statement of it written after that watermark is a late word, and no settled word is taken from it (`LateWord.after_cut`).
 - **The semi-clean series, before the first watermark.** Acquisition reads the history for the start gap and writes no watermark until it has (the design, Route 2, The raw topic). So the whole first read of the history is before the first watermark. A bar dated 1970 in it settles at that watermark and, if it keeps market's rules, takes place 0.
 - **The clean data.** `CleanOf` and `construct` put such a bar at place 0 wherever it is read, and move every place after it.
 - **For the next task.** Nothing in the definitions catches a date too early. It is the reader's to get the unit right, on both routes.
@@ -223,9 +226,3 @@ Each point gives what the definition does, the evidence, the reading, and what i
 - The refused bars and the corrections, and something that says how far settling has gone (points 4 and 6).
 - What `OngoingKLine.index` holds before its window settles (`docs/notes/definition.market.md`, point 3).
 - A date too early (point 8).
-
-## Not in the Lean yet
-
-- The theorem that a larger `d` only removes late words (point 2).
-- The theorem that every window dated before the last k-line is settled (point 6).
-- The comment on `Feed` cites features 1, 3 and 7 for "the vendor states no limit on when it revises a bar". Feature 1 states a limit for the stream, 15 minutes. The revisions with no limit are the history's: features 6 to 8.

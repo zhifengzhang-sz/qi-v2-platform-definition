@@ -539,7 +539,7 @@
    "structure": "CleanStream.OnTime",
    "name": "CleanStream.OnTime.noLateWord",
    "doc":
-   "nothing is said of a window once a watermark due for it has been read"},
+   "nothing is said of a window, once begun, after a watermark due for it has been read"},
   {"uses":
    ["CleanStream.Bar.date",
     "CleanStream.Statement.bar",
