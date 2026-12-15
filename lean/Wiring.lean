@@ -16,10 +16,11 @@ The components as one working space, of one series, wired by the topics:
 * acquisition, one in a working space, reads the vendor's records and a version of the clean topic,
   which its offline part gives from outside the network, and writes its three topics, one of each
   kind: raw, semi-clean, clean (`Acquisition.run`);
-* warehousing reads acquisition's three topics and pushes them all into the database: a topic's
-  table holds what the consumer pushes for it, each message with its place, in no order
-  (`table_rows`), so that a snapshot of the raw record is read back from the raw topic's table
-  (`raw_snapshot`);
+* warehousing reads the raw topic and pushes it into the database: its table holds what the
+  consumer pushes for it, each record with its place, in no order (`table_rows`), so that a snapshot
+  is read back from the table, a beginning of what was pushed (`raw_snapshot`). It pushes no other
+  topic: in the design the clean data is made offline, in the database, and the clean topic is fed
+  from there, which is not modelled here; the semi-clean topic is a function of the raw topic;
 * the market model engine, when the working space has one, reads the semi-clean topic and the clean
   topic and writes its own topic, its series' chanlun results;
 * visualization reads the semi-clean topic, the clean topic and the engine's, and gives one log for
@@ -29,16 +30,20 @@ Each topic is named by the naming (`Naming`) from the series' signature and the 
 two topics of the working space have one name (`names_distinct`, a theorem). The raw topic carries
 acquisition's records (`CleanStream.Record`), the vendor's statements and watermarks; the semi-clean
 and the clean topics carry market's `KLine`, and the engine's topic its results
-(`MarketModelEngine.Result`), each one of chanlun's records. What warehousing pushes for a topic, and
-each of visualization's logs, are of the type of the topic's messages.
+(`MarketModelEngine.Result`), each one of chanlun's records. What warehousing pushes for the raw
+topic is a log of its records, and each of visualization's logs is of the type of its topic's
+messages.
 
 Of an acquisition that meets its spec, the raw topic is the vendor's records (`raw_topic_spec`), the
 semi-clean topic, the period above 0, what the settling process gives of them
 (`semiClean_topic_spec`), and a version of the clean topic its offline part makes of a snapshot at a
 line holds the clean data of the snapshot's statements on the windows before the line
-(`clean_topic_version`). That the clean input log is a version the offline part makes, of a snapshot read from the raw topic's table, is a modelling choice, not a theorem: the network does not give it, and `clean_topic_version` takes it as a hypothesis.
+(`clean_topic_version`). That the clean input log is a version the offline part makes, of a snapshot
+read from the raw topic's table, is a modelling choice, not a theorem: the network does not give it.
+Given it as hypotheses, the snapshot is a beginning of what warehousing pushed for the raw topic,
+and the clean topic holds its clean data before the line (`clean_topic_of_table`).
 
-What leaves the system: warehousing's pushes and visualization's logs. The engine may be missing: a
+What leaves the system: warehousing's push and visualization's logs. The engine may be missing: a
 working space without it has acquisition, warehousing and visualization alone, and then
 visualization's logs are given from acquisition's topics alone (`chart_without_engine`).
 
@@ -92,10 +97,10 @@ abbrev acqTopic (s : Acquisition.Signature) (κ : Acquisition.Kind) : _root_.Top
 abbrev engineTopic (s : Acquisition.Signature) : _root_.Topic :=
   ⟨N.name s .results, MarketModelEngine.Result⟩
 
-/-- Warehousing reads acquisition's three topics. -/
+/-- Warehousing reads the raw topic alone. -/
 def warehousingData (s : Acquisition.Signature) : Warehousing.Data where
-  Topic := Acquisition.Kind
-  topic := acqTopic N s
+  Topic := Unit
+  topic _ := acqTopic N s .raw
 
 /-- The engine's topics: one with the engine, none without it. -/
 def engineOut : Option MarketModelEngine → Type
@@ -134,11 +139,10 @@ structure Wiring (N : Naming) where
   signature : Acquisition.Signature
   /-- the working space's one acquisition, its two parts -/
   acquisition : Acquisition
-  /-- warehousing, on acquisition's three topics -/
+  /-- warehousing, on the raw topic -/
   warehousing : Warehousing (warehousingData N signature)
-  /-- the table of the database each of acquisition's topics is pushed into; several topics may go
-  into one table -/
-  table : Acquisition.Kind → String
+  /-- the table of the database the raw topic is pushed into -/
+  table : String
   /-- the market model engine, if the working space has one -/
   engine : Option MarketModelEngine
   /-- visualization, on the semi-clean topic, the clean topic and the engine's -/
@@ -197,18 +201,18 @@ theorem names_distinct (c c' : Workspace.Component) (t : S.Topic c) (t' : S.Topi
   rw [S.topic_name, S.topic_name] at h
   exact S.kindOf_inj c c' t t' (N.injective _ _ _ _ h).2
 
-/-- The logs that leave the system: warehousing's pushes, one for each of acquisition's topics, and
+/-- The logs that leave the system: warehousing's push, of the raw topic, and
 visualization's logs, one for the semi-clean topic, one for the clean topic and one for the
 engine's. -/
 def Output : Workspace.Component → Type
-  | .warehousing => Acquisition.Kind
+  | .warehousing => Unit
   | .visualization => Shown S.engine
   | .acquisition => Empty
   | .marketModelEngine => Empty
 
 /-- The messages of each of them, of the type of the messages of the topic it is from. -/
 def OutputMsg : (c : Workspace.Component) → S.Output c → Type
-  | .warehousing, κ => κ.Msg
+  | .warehousing, _ => CleanStream.Record
   | .visualization, .semiClean => Market.KLine
   | .visualization, .clean => Market.KLine
   | .visualization, .results _ => MarketModelEngine.Result
@@ -268,9 +272,9 @@ def visualizationOut :
       Process.proj (κ := fun _ : engineOut S.engine => Log MarketModelEngine.Result) t ⊚
         Process.snd ⊚ Process.snd
 
-/-- Warehousing's pushes, one log for each of acquisition's topics. -/
+/-- Warehousing's push, from the raw topic. -/
 def pushes : Process AcqTopics (∀ o : S.Output .warehousing, Log (S.OutputMsg .warehousing o)) :=
-  S.warehousing.run
+  S.warehousing.run ⊚ Process.pi fun _ => Process.proj (κ := fun κ : Acquisition.Kind => Log κ.Msg) .raw
 
 /-- The working space the wiring makes. Acquisition reads the inputs; warehousing, the engine and
 visualization read the topics. -/
@@ -282,7 +286,7 @@ def workspace : Workspace where
   names_distinct := S.names_distinct
   Output := S.Output
   OutputMsg := S.OutputMsg
-  table := S.table
+  table _ := S.table
   acquisition := Process.pair S.acquisitions (nothing id)
   warehousing := Process.pair (nothing id) (S.pushes ⊚ S.acqPart)
   visualization :=
@@ -344,30 +348,41 @@ theorem engine_topics (i : Inputs) :
   show engineRun S.engine (S.workspace.topics i .acquisition) = _
   rw [S.acquisition_topics i]
 
-/-- Warehousing pushes, for acquisition's topic of kind `κ`, the consumer of its schema on that
-topic. -/
-theorem warehousing_pushes (i : Inputs) (κ : Acquisition.Kind) :
-    (S.workspace.system i).2 .warehousing κ = S.warehousing.consumer κ.Msg (S.acquisitions i κ) := by
-  show S.warehousing.consumer _ (S.workspace.topics i .acquisition κ) = _
+/-- Warehousing pushes, for the raw topic, the consumer of its schema on it. -/
+theorem warehousing_pushes (i : Inputs) :
+    (S.workspace.system i).2 .warehousing () =
+      S.warehousing.consumer CleanStream.Record (S.acquisitions i .raw) := by
+  show S.warehousing.consumer _ (S.workspace.topics i .acquisition .raw) = _
   rw [S.acquisition_topics i]
   rfl
 
-/-- The table named `name` holds, of the rows from acquisition's topic of kind `κ` pushed into it,
-exactly the messages the consumer pushes for that topic, each at its place, in no order. -/
-theorem table_rows (i : Inputs) (name : String) (κ : Acquisition.Kind) (h : S.table κ = name)
-    (n : Nat) (m : κ.Msg) :
-    (S.workspace.tableRows name i).has ⟨⟨κ, h⟩, n, m⟩ ↔
-      (S.warehousing.consumer κ.Msg (S.acquisitions i κ)).get n = some m := by
-  rw [← S.warehousing_pushes i κ]
+/-- The raw topic's table holds exactly the records the consumer pushes for the raw topic, each at its
+place, in no order. -/
+theorem table_rows (i : Inputs) (n : Nat) (m : CleanStream.Record) :
+    (S.workspace.tableRows S.table i).has ⟨⟨(), rfl⟩, n, m⟩ ↔
+      (S.warehousing.consumer CleanStream.Record (S.acquisitions i .raw)).get n = some m := by
+  rw [← S.warehousing_pushes i]
   exact Iff.rfl
 
 /-- A snapshot of the raw record read from the raw topic's table, each record at its place, is a
 beginning of what the consumer pushes for the raw topic. -/
-theorem raw_snapshot (i : Inputs) (name : String) (h : S.table .raw = name)
-    (l : List CleanStream.Record)
-    (hl : ∀ n m, l[n]? = some m → (S.workspace.tableRows name i).has ⟨⟨.raw, h⟩, n, m⟩) :
+theorem raw_snapshot (i : Inputs) (l : List CleanStream.Record)
+    (hl : ∀ n m, l[n]? = some m → (S.workspace.tableRows S.table i).has ⟨⟨(), rfl⟩, n, m⟩) :
     Log.ofList l ≤ S.warehousing.consumer CleanStream.Record (S.acquisitions i .raw) :=
-  fun n m hm => (S.table_rows i name .raw h n m).mp (hl n m hm)
+  fun n m hm => (S.table_rows i n m).mp (hl n m hm)
+
+/-- Of an acquisition that meets its spec, given a version of the clean topic its offline part makes
+of a snapshot read from the raw topic's table, at a line: the snapshot is a beginning of what
+warehousing pushed for the raw topic, and the clean topic holds the clean data of the snapshot's
+statements on the windows before the line. -/
+theorem clean_topic_of_table {p d : Nat} (h : S.acquisition.Spec p d) (i : Inputs) {T : Nat}
+    {l : List CleanStream.Record}
+    (hl : ∀ n m, l[n]? = some m → (S.workspace.tableRows S.table i).has ⟨⟨(), rfl⟩, n, m⟩)
+    (hc : i .clean = Log.ofList (S.acquisition.offline.topic T l)) :
+    Log.ofList l ≤ S.warehousing.consumer CleanStream.Record (S.acquisitions i .raw) ∧
+      CleanStream.CleanOf (Log.ofList (CleanStream.before T (CleanStream.feedOf l)))
+        (S.workspace.topics i .acquisition .clean) :=
+  ⟨S.raw_snapshot i l hl, S.clean_topic_version h i hc⟩
 
 /-- Visualization's logs are what it gives from the semi-clean topic, the clean topic and the
 engine's. -/
@@ -407,10 +422,9 @@ structure Workspaces (N : Naming) (ι : Type) where
   space : ι → Wiring N
   /-- no two working spaces of one signature -/
   signatures_distinct : ∀ i j : ι, (space i).signature = (space j).signature → i = j
-  /-- no table is written by two working spaces: for working spaces `i` and `j`, a topic of kind `κ`
-  of `i`'s acquisition and one of kind `κ'` of `j`'s, pushed into one table, `i` and `j` are one -/
-  tables_distinct :
-    ∀ (i j : ι) (κ κ' : Acquisition.Kind), (space i).table κ = (space j).table κ' → i = j
+  /-- no table is written by two working spaces: for working spaces `i` and `j` whose raw topics are
+  pushed into one table, `i` and `j` are one -/
+  tables_distinct : ∀ i j : ι, (space i).table = (space j).table → i = j
 
 namespace Workspaces
 

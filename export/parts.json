@@ -1409,11 +1409,10 @@
    "name": "Wiring.signature",
    "doc": "the signature of the working space's one series"},
   {"uses": [],
-   "type": "Acquisition.Kind → String",
+   "type": "String",
    "structure": "Wiring",
    "name": "Wiring.table",
-   "doc":
-   "the table of the database each of acquisition's topics is pushed into; several topics may go\ninto one table"},
+   "doc": "the table of the database the raw topic is pushed into"},
   {"uses":
    ["MarketModelEngine.publisher",
     "MarketModelEngine.worker",
@@ -1442,7 +1441,7 @@
    "type": "Warehousing (Wiring.warehousingData N self.signature)",
    "structure": "Wiring",
    "name": "Wiring.warehousing",
-   "doc": "warehousing, on acquisition's three topics"},
+   "doc": "warehousing, on the raw topic"},
   {"uses": [],
    "type": "Type",
    "structure": "Workspace",
@@ -1626,9 +1625,8 @@
    "name": "Workspaces.space",
    "doc": "the wirings, each making one working space"},
   {"uses": ["Wiring.table", "Workspaces.space"],
-   "type":
-   "∀ (i j : ι) (κ κ' : Acquisition.Kind), (self.space i).table κ = (self.space j).table κ' → i = j",
+   "type": "∀ (i j : ι), (self.space i).table = (self.space j).table → i = j",
    "structure": "Workspaces",
    "name": "Workspaces.tables_distinct",
    "doc":
-   "no table is written by two working spaces: for working spaces `i` and `j`, a topic of kind `κ`\nof `i`'s acquisition and one of kind `κ'` of `j`'s, pushed into one table, `i` and `j` are one"}]}
+   "no table is written by two working spaces: for working spaces `i` and `j` whose raw topics are\npushed into one table, `i` and `j` are one"}]}

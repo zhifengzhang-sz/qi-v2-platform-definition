@@ -33,10 +33,13 @@ what it holds has to change.
 
 In a working space, a network of processes, the online part's processes are acquisition's, and a
 version of the clean topic enters the network as an input log, which acquisition passes on (`run`,
-`CleanStream.feed`): the offline part gives it from outside the network. That the clean input log is a version the offline part makes, of a snapshot read from the raw topic's table, is a modelling choice, not a theorem: the network does not give it, and the theorems that need it (`Spec.run_clean`, `Wiring.clean_topic_version`) take it as a hypothesis. Of an
-acquisition that meets its spec, the two parts agree: on a raw topic on time, the period above 0, the
-semi-clean topic is the offline part's clean data (`Spec.semiClean_eq_clean`), and on any raw topic they hold the same bar of a window
-settled and not said again after (`Spec.bar_iff`).
+`CleanStream.feed`): the offline part gives it from outside the network. That the clean input log is
+a version the offline part makes, of a snapshot of the raw record, is a modelling choice, not a
+theorem: the network does not give it. `Spec.run_clean` states what the clean topic holds given such
+a version, and `Wiring.clean_topic_of_table` ties the snapshot to the raw topic's table. Of an
+acquisition that meets its spec, the two parts agree: on a raw topic on time, the period above 0,
+the semi-clean topic is the offline part's clean data (`Spec.semiClean_eq_clean`), and on any raw
+topic they hold the same bar of a window settled and not said again after (`Spec.bar_iff`).
 -/
 
 noncomputable section
