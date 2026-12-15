@@ -8,10 +8,9 @@ import Contract.Chanlun
 
 Optional. It reads acquisition's semi-clean topic and clean topic, two series of market's `KLine`,
 each with its own places, and publishes one topic of its own, of its results (`Result`), each one of
-chanlun's records (`lean/Contract/Chanlun.lean`). What it builds from the two series is its own
-design's (`docs/designs/acquisition.md`, The readers); that a result computed from one names places of
-that one alone is the design's, not stated here (`docs/designs/spec.md`, The market model engine). It
-is a worker, which gives its results, and a publisher, which writes them to its topic. The worker
+chanlun's records (`lean/Contract/Chanlun.lean`). It builds its series from the two, as its need
+is; how is its own design's (`docs/designs/acquisition.md`, The readers), and its spec is stated of
+that series (`docs/designs/spec.md`, The market model engine). It is a worker, which gives its results, and a publisher, which writes them to its topic. The worker
 reads the two topics' logs side by side, as a pair, and the publisher writes one log. How the worker
 computes its results is the implementation's.
 -/
