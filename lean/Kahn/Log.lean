@@ -205,6 +205,19 @@ theorem ofList_le_append (l l' : List α) : ofList l ≤ ofList (l ++ l') := by
 
 end Log
 
+/-- No view that replaces a message already given is a process of the log. Compaction is one: for two
+messages `r₁`, `r₂` it takes for one (of one key, in Kafka) it leaves `r₁` from the log `r₁`, and only `r₂` from the log
+`r₁ r₂`. Retention is another: dropping the oldest message moves what is at position 0. The theorem:
+no process gives `r₁` at position 0 for `r₁` and `r₂` at position 0 for `r₁ r₂`. That is why a topic
+is its whole log, and what compaction or retention leave is a view of it. -/
+theorem compaction_not_process {R : Type u} {r₁ r₂ : R} (h : r₁ ≠ r₂) (g : Process (Log R) (Log R))
+    (h₁ : (g (Log.ofList [r₁])).get 0 = some r₁)
+    (h₂ : (g (Log.ofList [r₁, r₂])).get 0 = some r₂) : False := by
+  have hle : Log.ofList [r₁] ≤ Log.ofList [r₁, r₂] := Log.ofList_le_append [r₁] [r₂]
+  have := g.mono hle 0 r₁ h₁
+  rw [h₂] at this
+  exact h (Option.some.inj this).symm
+
 /-- What a process gives for a log is the limit of what it gives for the log's finite prefixes:
 no output waits for the end of the input. -/
 theorem Process.eq_sup_take {α : Type u} {β : Type v} [Domain β] (f : Process (Log α) β)

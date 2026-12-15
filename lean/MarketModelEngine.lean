@@ -1,17 +1,19 @@
 import Kahn
-import Kafka
+import Topic
 import Contract.Market
 import Contract.Chanlun
 
 /-!
 # The market model engine
 
-Optional. It reads one clean topic, of market's `KLine`, its series, and publishes one topic of its
-own, of its results (`Result`), each one of chanlun's records (`lean/Contract/Chanlun.lean`). It is a
-worker, which gives its results, and a publisher, which writes them to its topic. Each topic has one
-partition and no key (`Kafka.Topic.ofName`), so the worker reads one log and the publisher writes one
-log (`Kafka.Partition`): neither merges any. How the worker computes its results is the
-implementation's.
+Optional. It reads acquisition's semi-clean topic and clean topic, two series of market's `KLine`,
+each with its own places, and publishes one topic of its own, of its results (`Result`), each one of
+chanlun's records (`lean/Contract/Chanlun.lean`). What it builds from the two series is its own
+design's (`docs/designs/acquisition.md`, The readers); that a result computed from one names places of
+that one alone is the design's, not stated here (`docs/designs/spec.md`, The market model engine). It
+is a worker, which gives its results, and a publisher, which writes them to its topic. The worker
+reads the two topics' logs side by side, as a pair, and the publisher writes one log. How the worker
+computes its results is the implementation's.
 -/
 
 noncomputable section
@@ -46,9 +48,10 @@ def MarketModelEngine.Result.Keeps : MarketModelEngine.Result → Prop
 
 /-- The market model engine. -/
 structure MarketModelEngine where
-  /-- the worker: reads the clean topic's one partition, its series, and gives its results -/
-  worker : Process (Kafka.Partition Market.KLine) (Log MarketModelEngine.Result)
-  /-- the publisher: writes the worker's results to its own topic's one partition -/
-  publisher : Process (Log MarketModelEngine.Result) (Kafka.Partition MarketModelEngine.Result)
+  /-- the worker: reads the semi-clean topic and the clean topic, its two series, and gives its
+  results -/
+  worker : Process (Log Market.KLine × Log Market.KLine) (Log MarketModelEngine.Result)
+  /-- the publisher: writes the worker's results to its own topic -/
+  publisher : Process (Log MarketModelEngine.Result) (Log MarketModelEngine.Result)
 
 end

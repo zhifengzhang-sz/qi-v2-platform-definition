@@ -1,5 +1,5 @@
 name = "qi-v2-platform-definition"
-defaultTargets = ["Kahn", "Contract", "Kafka", "Acquisition", "Warehousing", "Visualization", "MarketModelEngine", "Workspace", "Wiring", "CleanStream"]
+defaultTargets = ["Kahn", "Contract", "Topic", "CleanStream", "Acquisition", "Warehousing", "Visualization", "MarketModelEngine", "Workspace", "Wiring"]
 
 [[lean_lib]]
 name = "Kahn"
@@ -12,7 +12,7 @@ roots = ["Contract.Market", "Contract.Chanlun"]
 name = "Workspace"
 
 [[lean_lib]]
-name = "Kafka"
+name = "Topic"
 
 [[lean_lib]]
 name = "Acquisition"

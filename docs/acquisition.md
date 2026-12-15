@@ -1,21 +1,21 @@
 # Acquisition, in words
 
-This explains `lean/Acquisition.lean`, statement by statement; a statement of the same shape as one already explained is not explained again. The topic's shape is in `lean/Kafka.lean`, the base in `lean/Kahn/`. An acquisition is of market's k-line, `Market.KLine` (`lean/Contract/Market.lean`), and a working space has one; several working spaces may work side by side, one for each acquisition (`Workspaces`, `lean/Wiring.lean`).
+This explains `lean/Acquisition.lean`, part by part; its design is `docs/designs/acquisition.md`, and what its topics hold is defined and proved in `lean/CleanStream.lean`, which this file builds on. The base is in `lean/Kahn/`; a topic is a named log (`lean/Topic.lean`). A working space has one acquisition; several working spaces may work side by side, one for each (`Workspaces`, `lean/Wiring.lean`).
 
 ## Preamble
 
 ```lean
 import Kahn
-import Kafka
 import Contract.Market
+import CleanStream
 
 noncomputable section
 
-open Kahn
+open Kahn Market CleanStream
 ```
 
-### `import Kahn`, `import Kafka`, `import Contract.Market`
-The file builds on the base (`lean/Kahn/`: logs, processes, networks), on Kafka's topic shape (`lean/Kafka.lean`), and on market's contract (`lean/Contract/Market.lean`), whose `KLine` is acquisition's k-line.
+### `import Kahn`, `import Contract.Market`, `import CleanStream`
+The file builds on the base (`lean/Kahn/`: logs, processes, networks), on market's contract (`lean/Contract/Market.lean`), whose `KLine` is the k-line of the semi-clean and the clean topics, and on the clean stream (`lean/CleanStream.lean`): acquisition's records, the semi-clean series, the clean data and its front part.
 
 ### `noncomputable section`
 `noncomputable section` tells Lean not to turn the definitions after it into runnable programs. They are still checked and can be used in proofs; they just can't be run, for example with `#eval`. The section lasts until the matching `end` at the bottom of the file.
@@ -28,166 +28,111 @@ The file builds on the base (`lean/Kahn/`: logs, processes, networks), on Kafka'
 2. What it costs: nothing for our purpose. These files define and prove things. They aren't the components' code, which is written in each project.
 3. The alternative: Paulin-Mohring's Coq version builds the limit constructively, with no choice, so it can be computed. We could do the same, but the definitions would get more complex, and we gain nothing unless we want to run the Lean.
 
-### `open Kahn`
-The base's names can be written without their prefix: `Log` for `Kahn.Log`, `Process` for `Kahn.Process`.
+### `open Kahn Market CleanStream`
+The names of the base, of market's contract and of the clean stream can be written without their prefix: `Log` for `Kahn.Log`, `KLine` for `Market.KLine`, `Record` for `CleanStream.Record`.
 
-## The kinds of data
+## The three topics
 
 ```lean
-/-- The three kinds of data acquisition publishes. -/
 inductive Acquisition.Kind where
   | raw
+  | semiClean
   | clean
-  | corrections
+
+@[reducible] def Acquisition.Kind.Msg : Acquisition.Kind → Type
+  | .raw => Record
+  | .semiClean => KLine
+  | .clean => KLine
 ```
 
 ### `inductive Acquisition.Kind`
-An `inductive` lists every form a value can take, and nothing else is one. $\mathrm{Kind}$ has three: the raw series, the clean series and the vendor's corrections. Each of acquisition's topics carries one kind. No kind is a corrected raw series: acquisition publishes the vendor's corrections as they come and applies them to nothing.
+An `inductive` lists every form a value can take, and nothing else is one. A series has three topics: the raw topic, the vendor's records as read; the semi-clean topic, the raw topic's semi-clean series, the series to work on now; and the clean topic, a version of the clean data, confirmed. No kind carries the vendor's corrections or the refused bars.
 
-## The data
-
-```lean
-/-- A series' signature: what its topics' names carry. The exchange is held even where the ticker
-carries it. -/
-structure Acquisition.Signature where
-  /-- the security: its ticker -/
-  security : String
-  /-- the market: a symbol -/
-  market : String
-  /-- the exchange: a symbol -/
-  exchange : String
-  /-- the source: an id (Massive, say, is a source) -/
-  source : String
-  /-- the k-line's period (1-minute or daily bars, say) -/
-  period : String
-
-namespace Acquisition
-
-/-- A k-line series. -/
-abbrev Series := Log Market.KLine
-
-/-- What acquisition reads: its source, and the vendor's corrections stream, both of k-lines. -/
-abbrev In := Log Market.KLine × Log Market.KLine
-
-/-- What acquisition writes: for each kind, its topic's one partition, of k-lines. -/
-abbrev Out := Kind → Kafka.Partition Market.KLine
-
-end Acquisition
-```
+### `def Acquisition.Kind.Msg`
+The type of a kind's messages. The raw topic carries acquisition's records (`CleanStream.Record`): each a statement, the bar the vendor gave and when it was read, or a watermark, a time up to which acquisition has read the vendor with no gap. The semi-clean and the clean topics carry market's k-lines. `@[reducible]` lets Lean see through it, so that a log of `Kind.Msg .clean` is a log of `KLine` wherever one is needed.
 
 ### `structure Acquisition.Signature`
-A structure is a record of named fields. A signature is five strings: the security (its ticker), the market, the exchange, the source and the k-line's period. It is what the names of a series' topics carry; acquisition's processes do not depend on it, so the wiring holds it (`lean/Wiring.lean`), and names each topic from it and the topic's kind.
+What a series' topics' names carry: its security, its market, its exchange, its source and its k-line's period, each a string. The exchange is held even where the ticker carries it. No process of acquisition's depends on it: the wiring holds it and names the topics from it (`Wiring.Naming`).
 
-### `namespace Acquisition` … `end Acquisition`
-The names defined in between get the prefix `Acquisition.`: `Acquisition.Series`, `Acquisition.In` and `Acquisition.Out`.
+## The online part
 
-### `abbrev Series := Log Market.KLine`
-An `abbrev` is a shorthand:
+```lean
+structure Online where
+  raw : Process (Log Record) (Log Record)
+  semiClean : Process (Log Record) (Log KLine)
 
-$$\mathrm{Series} := \mathrm{Log}\,\mathrm{Market.KLine}$$
+structure Online.Spec (p d : Nat) (a : Online) : Prop where
+  raw : ∀ r, a.raw r = r
+  semiClean : ∀ r, SemiCleanOf p d (a.raw r) (a.semiClean (a.raw r))
+```
 
-a log of market's k-lines. The raw series and the clean series are both one. The others are shorthands of the same kind:
+### `structure Online`
+The online part is two processes. `raw` writes the raw topic from the records read; `semiClean` gives the semi-clean topic from the raw topic. Its input is the vendor's records with the watermarks already in it, each one true: that is a modelling choice, not a theorem. What the design asks of the raw topic's writer, the order received, a watermark only once everything up to it is read, and the history asked again, is held by that input, not by the spec.
 
-- $\mathrm{In} := \mathrm{Log}\,\mathrm{Market.KLine} \times \mathrm{Log}\,\mathrm{Market.KLine}$, where $A \times B$ puts two things side by side: here the source's log and the corrections' log, read together, both of k-lines. A correction is the bar as corrected. The vendor's own form is read into k-lines before the system's input, which is a modelling choice, not a theorem.
-- $\mathrm{Out} := \mathrm{Kind} \to \mathrm{Kafka.Partition}\,\mathrm{Market.KLine}$: for each kind, what its topic holds. A topic of a working space has one partition, no key and values of its kind's message (`Kafka.Topic.ofName` in `lean/Kafka.lean`), so it holds one log of records, each with no key and a k-line as its value, if it has one (`Kafka.Partition`).
+### `structure Online.Spec`
+For a period `p` and a settling delay `d`. `raw`: the raw topic is the records read, nothing refused, merged, changed or added. `semiClean`: the semi-clean topic is the raw topic's semi-clean series (`CleanStream.SemiCleanOf`): of each window, its settled word, the vendor's last word as of the first watermark due for it.
+
+### What it gives
+- `Online.settling` passes the records on and settles them (`settleP`); with a period above 0 it meets the spec (`Online.settling_spec`).
+- The spec fixes the semi-clean topic, the period above 0: it is what the settling process gives (`Online.Spec.semiClean_eq`).
+- It asks of the semi-clean topic too: a bar that keeps market's rules, said once its window had begun and then settled, is in it (`Online.Spec.semiClean_has`). An online part that gives nothing meets no spec (`Online.nothing_no_spec`).
+
+## The offline part
+
+```lean
+structure Offline where
+  clean : List Record → List KLine
+
+structure Offline.Spec (a : Offline) : Prop where
+  clean : ∀ l, CleanOf (Log.ofList (feedOf l)) (Log.ofList (a.clean l))
+
+def Offline.topic (a : Offline) (T : Nat) (l : List Record) : List KLine := front T (a.clean l)
+```
+
+### `structure Offline`
+The offline part is a function of a snapshot of the raw record, a finite list of records taken as complete, and no process. It gives the snapshot's clean data as one series of k-lines. The design keeps it in the clean store, rows stamped with their snapshot, in the database; the Lean does not model the store.
+
+### `structure Offline.Spec`
+What it makes of a snapshot is the clean data of the snapshot's statements (`CleanStream.CleanOf`): of each window, the vendor's last word, read once its window had begun, if it keeps market's rules, each k-line at its place, the dates rising; a window whose last word breaks them has no k-line. `Offline.construction`, by `construct`, meets it (`Offline.construction_spec`), and the spec fixes it (`Offline.Spec.clean_eq`). No process does what an offline part that meets its spec does (`Offline.Spec.not_process`, from `CleanStream.no_process_raw`): that is why acquisition has two parts.
+
+### `def Offline.topic`
+The clean topic at the line `T`, a date: the front part of the snapshot's clean data, the k-lines before the first one dated at or after `T`. The line is free here; that it is behind the snapshot, at the windows confirmed, is the design's.
+
+### What it gives
+- The clean topic holds the clean data of the snapshot's statements on the windows before the line (`Offline.Spec.topic_clean`).
+- While no window before the line has its last word changed, a later snapshot and a later line only add to it (`Offline.Spec.topic_grows`); a bar said again unchanged changes no last word (`CleanStream.lastWord_said_again`).
+- It grows only if each k-line it holds is still the vendor's last word, and no window before one of them has gained a k-line (`Offline.Spec.topic_grows_only`). Where either fails, the topic cannot be added to: the design makes a new version of it.
 
 ## Acquisition
 
 ```lean
-open Acquisition
-
-/-- An acquisition, of market's k-line. -/
 structure Acquisition where
-  /-- the reader: reads the source, gives the raw series -/
-  reader : Process (Log Market.KLine) Series
-  /-- the cleaner: raw ⇒ clean -/
-  cleaner : Process Series Series
-  /-- the publisher, in three parts, each publishing one kind to the topic of that kind only: the raw
-  series -/
-  publishRaw : Process Series (Kafka.Partition Market.KLine)
-  /-- the clean series -/
-  publishClean : Process Series (Kafka.Partition Market.KLine)
-  /-- the vendor's corrections -/
-  publishCorrections : Process (Log Market.KLine) (Kafka.Partition Market.KLine)
+  online : Online
+  offline : Offline
+
+structure Acquisition.Spec (p d : Nat) (a : Acquisition) : Prop where
+  online : a.online.Spec p d
+  offline : a.offline.Spec
 ```
 
-### `open Acquisition`
-`Series`, `In` and `Out` can be written without the prefix.
+### `structure Acquisition`, `structure Acquisition.Spec`
+Acquisition is its two parts, and its spec each part's. Some acquisition meets it, the period above 0 (`Acquisition.exists_spec`). The two parts of one that does agree: on a finite raw topic on time, the period above 0, the semi-clean topic is the offline part's clean data of the same records (`Acquisition.Spec.semiClean_eq_clean`); on any raw topic, the two hold the same bar of a window settled and not said again after (`Acquisition.Spec.bar_iff`).
 
-### `structure Acquisition`
-An acquisition, of market's k-line: the reader, the cleaner, and the publisher in three parts. Each field is a process; how each is made is the implementation's. So is what each gives: any process of a field's type fills it, one that gives nothing among them (`Process.const` in `lean/Kahn/Process.lean`, at the least output). The definition holds a part to what it reads and writes and to Kahn's condition; that the topic of a kind holds its series is not required here, and is not a theorem.
-
-### `reader : Process (Log Market.KLine) Series`
-The reader reads the source and gives the raw series.
-
-- $\mathrm{Log}\,\mathrm{Market.KLine}$: the source as a log of k-lines. Its records are in the order the reader reads them, appended and never changed. At any moment it holds the records read so far. No record is marked as the last: more can always come.
-- $\mathrm{Series}$: the raw series, a log of market's k-lines.
-- $\mathrm{Process}\,A\,B$: a function $f : A \to B$ that meets Kahn's condition. Here it goes from a log to a log. It works on the whole log, not record by record: given all the source records so far, it says which k-lines exist so far. In Lean it is three things: the function (`fn`), and proofs of the two conditions (`mono`, `cont`). Write $s \le s'$ when log $s$ is a prefix of log $s'$:
-  1. More input never takes back output: $$s \le s' \implies f\,s \le f\,s'$$ When more source records arrive, the series only grows at its end. A k-line once given is never removed or changed.
-  2. Nothing waits for the end: for every chain of logs $s_0 \le s_1 \le s_2 \le \cdots$, with $\bigsqcup_n s_n$ the log it grows to, $$f\Big(\bigsqcup_n s_n\Big) = \bigsqcup_n f\,s_n$$ Every log is the limit of its finite prefixes, so $f\,s = \bigsqcup_n f\,(\mathrm{take}\,n\,s)$, where $\mathrm{take}\,n\,s$ is the first $n$ records of $s$ (`Process.eq_sup_take` in `lean/Kahn/Log.lean`). Each k-line is given after finitely many source records. More can always come, so a reader that waited for the end would give nothing.
-
-What it leaves free:
-
-- Which k-lines it gives of those it reads: several can make one, and one can make none.
-- When a k-line is given, as long as it comes after finitely many records.
-
-One consequence: a process can't react to nothing arriving, so the reader gives a k-line only on what it has read. The source is k-lines: a bar is made from the vendor's own form, its trades say, before the system's input, outside the definition. The reader reads one log, the source; a reader of two logs, the source and a clock beside it, would be another definition, and it could not go by which of the two arrived first, since a process is a function of its logs, and two logs side by side do not say that.
-
-The raw series has two parts: first the vendor's corrected raw series, then the vendor's raw series, appended to it. The reader reads both parts; how (a replayer in it, say) is the implementation's, and so is the switch from the first part to the second. In the definition the source is one log, holding what the reader reads in the order it reads it, and the reader is one process of that log. That the source holds the corrected raw series first is a modelling choice, not a theorem. A reset, which reads the corrected raw series again, is outside the working space: within one, nothing starts again.
-
-### `cleaner : Process Series Series`
-The same shape as $\mathrm{reader}$: a process, and the two conditions hold for it. It reads the raw series and writes the clean series, both a $\mathrm{Series}$. How it cleans is the implementation's.
-
-### `publishRaw`, `publishClean`, `publishCorrections`
-The publisher, in three parts of the same shape, one for each kind. Each reads one log and writes one log, its kind's topic's one partition: $\mathrm{publishClean}$ reads the clean series, $\mathrm{publishCorrections}$ the vendor's corrections. A part writes the topic of its own kind alone: `run` puts each part's log on its kind's topic, and no other.
-
-## How the parts are wired
+## Acquisition in a working space
 
 ```lean
-namespace Acquisition
+abbrev In := Log Record × Log KLine
+abbrev Out := ∀ κ : Kind, Log κ.Msg
 
-/-- Acquisition as one process: from the source and the corrections to every topic. -/
 def run (a : Acquisition) : Process In Out :=
-  let corrections : Process In (Log Market.KLine) := Process.snd
-  let raw : Process In Series := a.reader ⊚ Process.fst
-  let clean : Process In Series := a.cleaner ⊚ raw
   Process.pi fun κ => match κ with
-    | .raw => a.publishRaw ⊚ raw
-    | .clean => a.publishClean ⊚ clean
-    | .corrections => a.publishCorrections ⊚ corrections
-
-/-- The raw topic holds what the publisher makes of the raw series alone. -/
-theorem raw_topics (a : Acquisition) (s c : Log Market.KLine) :
-    a.run (s, c) .raw = a.publishRaw (a.reader s) :=
-  rfl
-
-/-- The clean topic holds what the publisher makes of the clean series alone: the cleaner's, on the
-raw series. -/
-theorem clean_topics (a : Acquisition) (s c : Log Market.KLine) :
-    a.run (s, c) .clean = a.publishClean (a.cleaner (a.reader s)) :=
-  rfl
-
-/-- The corrections topic holds what the publisher makes of the vendor's corrections alone. -/
-theorem corrections_topics (a : Acquisition) (s c : Log Market.KLine) :
-    a.run (s, c) .corrections = a.publishCorrections c :=
-  rfl
-
-end Acquisition
-
-end
+    | .raw => a.online.raw ⊚ Process.fst
+    | .semiClean => a.online.semiClean ⊚ a.online.raw ⊚ Process.fst
+    | .clean => feed ⊚ Process.snd
 ```
 
-### `def run (a : Acquisition) : Process In Out`
-Acquisition $a$ as one process, from what it reads to all its topics. It is a process because wiring processes together gives a process (Kahn). The wiring uses these operations:
-
-$$(g \circledcirc f)\,x = g\,(f\,x) \qquad \mathrm{fst}\,(x, y) = x \qquad \mathrm{snd}\,(x, y) = y \qquad (\mathrm{pi}\,F)\,x\,\kappa = F\,\kappa\,x$$
-
-$g \circledcirc f$ sends the output of $f$ into $g$; $\mathrm{fst}$ and $\mathrm{snd}$ take one of two things side by side; $\mathrm{pi}\,F$ gives, for each kind $\kappa$, what $F\,\kappa$ gives, and `match κ with` says which part that is for each kind. Each `let` names one part of the wiring for the lines after it. For the source $s$ and the corrections $c$, with $r = \mathrm{reader}\,s$ the raw series:
-
-$$\mathrm{run}\,a\,(s, c)\,\kappa = \begin{cases} \mathrm{publishRaw}\,r & \kappa = \mathrm{raw} \\ \mathrm{publishClean}\,(\mathrm{cleaner}\,r) & \kappa = \mathrm{clean} \\ \mathrm{publishCorrections}\,c & \kappa = \mathrm{corrections} \end{cases}$$
-
-### `theorem raw_topics`, `clean_topics`, `corrections_topics`
-The three lines of that equation, one theorem each: the topic of each kind holds what the publisher's part for that kind makes of its own series alone. So the clean topic is made from the clean series and nothing else. Each proof is `rfl`: the two sides are the same once the definitions are unfolded.
+### `In`, `Out`, `run`
+A working space is a network of processes, and the offline part is none: so a version of the clean topic enters the network as an input log, beside the vendor's records, and acquisition passes it on (`CleanStream.feed`, the process that passes its input on). `run` is acquisition as one process of the two: the raw topic and the semi-clean topic from the vendor's records, the clean topic the version given. Each topic is what `run` writes of its own input alone (`raw_topic`, `semiClean_topic`, `clean_topic`). Of an acquisition that meets its spec, the raw topic is the vendor's records (`Spec.run_raw`); the semi-clean topic, the period above 0, what the settling process gives of them (`Spec.run_semiClean`); the clean topic, given the version the offline part makes of a snapshot at a line, a modelling choice of the working space, the clean data of the snapshot's statements before the line (`Spec.run_clean`); and given the offline part's clean data of a finite raw topic on time, the semi-clean and the clean topics are one (`Spec.run_agree`).
 
 ### `end`
-Closes the `noncomputable section`.
+`end` closes the `noncomputable section` the file opened.

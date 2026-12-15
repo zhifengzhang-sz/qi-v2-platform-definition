@@ -7,9 +7,10 @@ A set of rows holds messages in no order: it says which rows are in it, and noth
 came. A set is below another when the other holds every row it holds. The empty set is the least;
 the limit of a growing set holds what any stage holds.
 
-The rows of a log are its messages, their order forgotten (`Log.rows`). The rows of several logs
-together are the rows of each, each marked with the log it is from (`Rows.ofLogs`). Both are
-processes. So several logs into one set of rows is a process, where even two logs into one log, in
+The rows of a log are its messages, their order forgotten (`Log.rows`), or each message with its
+place, so that the log can be read back from them (`Log.placedRows`). The rows of several logs
+together are the rows of each, each marked with the log it is from (`Rows.ofLogs`,
+`Rows.ofPlacedLogs`). All are processes. So several logs into one set of rows is a process, where even two logs into one log, in
 the order their messages arrive, is not (`Kahn.no_arrival_merge`): a set does not say which message
 came first.
 -/
@@ -83,6 +84,19 @@ theorem Log.has_rows {α : Type u} (s : Log α) (a : α) :
     (Log.rows s).has a ↔ ∃ n, s.get n = some a :=
   Iff.rfl
 
+/-- The rows of a log, each message with its place: the log can be read back from them. -/
+def Log.placedRows {α : Type u} : Process (Log α) (Rows (Nat × α)) where
+  fn s := ⟨fun p => s.get p.1 = some p.2⟩
+  mono h p hp := h p.1 p.2 hp
+  cont c p hp := by
+    obtain ⟨i, hi⟩ := (Log.get_sup c p.1 p.2).mp hp
+    exact (Rows.has_sup _ _).mpr ⟨i, hi⟩
+
+/-- A log's placed rows hold a message at a place exactly when the log holds it there. -/
+theorem Log.has_placedRows {α : Type u} (s : Log α) (n : Nat) (a : α) :
+    (Log.placedRows s).has (n, a) ↔ s.get n = some a :=
+  Iff.rfl
+
 namespace Rows
 
 variable {ι : Type w} {κ : ι → Type v}
@@ -96,6 +110,16 @@ noncomputable def ofLogs : Process (∀ i, Log (κ i)) (Rows (Σ i, κ i)) :=
 /-- The set holds a message of log `i` exactly when log `i` holds it, at some position. -/
 theorem has_ofLogs (s : ∀ i, Log (κ i)) (i : ι) (a : κ i) :
     (ofLogs s).has ⟨i, a⟩ ↔ ∃ n, (s i).get n = some a :=
+  Iff.rfl
+
+/-- Several logs into one set of rows, each message with its place and marked with the log it is
+from, in no order: each log can be read back from them. -/
+noncomputable def ofPlacedLogs : Process (∀ i, Log (κ i)) (Rows (Σ i, Nat × κ i)) :=
+  union ⊚ Process.pi fun i => Log.placedRows ⊚ Process.proj (κ := fun i => Log (κ i)) i
+
+/-- The set holds a message of log `i` at a place exactly when log `i` holds it there. -/
+theorem has_ofPlacedLogs (s : ∀ i, Log (κ i)) (i : ι) (n : Nat) (a : κ i) :
+    (ofPlacedLogs s).has ⟨i, n, a⟩ ↔ (s i).get n = some a :=
   Iff.rfl
 
 end Rows
