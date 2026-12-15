@@ -39,17 +39,24 @@ inductive Acquisition.Kind where
   | semiClean
   | clean
 
+inductive Acquisition.Published where
+  | kline (k : KLine)
+  | line (T : Nat)
+
 @[reducible] def Acquisition.Kind.Msg : Acquisition.Kind → Type
   | .raw => Record
   | .semiClean => KLine
-  | .clean => KLine
+  | .clean => Acquisition.Published
 ```
 
 ### `inductive Acquisition.Kind`
 An `inductive` lists every form a value can take, and nothing else is one. A series has three topics: the raw topic, the vendor's records as read; the semi-clean topic, the raw topic's semi-clean series, the series to work on now; and the clean topic, a version of the clean data, confirmed. No kind carries the vendor's corrections or the refused bars.
 
+### `inductive Acquisition.Published`
+What the clean topic carries: a k-line, or the mark of a line, a date, which ends each publication. Of a version the offline part makes, its publications agreeing, the k-lines the topic holds before a mark are its publication's clean data on the windows before the mark's date (`Offline.Spec.published_clean`). Its readers need the line, and the k-lines do not tell it, not even of a version that holds k-lines (`Offline.Spec.klines_not_line`): the mark is to the clean topic what a watermark is to the raw topic. `klinesOf` gives the k-lines of a list of its messages, the marks left out, and `lineOf` its line, its last mark's, 0 before any.
+
 ### `def Acquisition.Kind.Msg`
-The type of a kind's messages. The raw topic carries acquisition's records (`CleanStream.Record`): each a statement, the bar the vendor gave and when it was read, or a watermark, a time up to which acquisition has read the vendor with no gap. The semi-clean and the clean topics carry market's k-lines. `@[reducible]` lets Lean see through it, so that a log of `Kind.Msg .clean` is a log of `KLine` wherever one is needed.
+The type of a kind's messages. The raw topic carries acquisition's records (`CleanStream.Record`): each a statement, the bar the vendor gave and when it was read, or a watermark, a time up to which acquisition has read the vendor with no gap. The semi-clean topic carries market's k-lines, and the clean topic k-lines and the marks of its lines (`Acquisition.Published`). `@[reducible]` lets Lean see through it, so that a log of `Kind.Msg .semiClean` is a log of `KLine` wherever one is needed.
 
 ### `structure Acquisition.Signature`
 What a series' topics' names carry: its security, its market, its exchange, its source and its k-line's period, each a string. The exchange is held even where the ticker carries it. No process of acquisition's depends on it: the wiring holds it and names the topics from it (`Wiring.Naming`).
@@ -87,6 +94,17 @@ structure Offline.Spec (a : Offline) : Prop where
   clean : ∀ l, CleanOf (Log.ofList (feedOf l)) (Log.ofList (a.clean l))
 
 def Offline.topic (a : Offline) (T : Nat) (l : List Record) : List KLine := front T (a.clean l)
+
+def Offline.publication (a : Offline) (T₀ T : Nat) (l : List Record) : List Published :=
+  ((a.topic T l).drop (a.topic T₀ l).length).map Published.kline ++ [Published.line T]
+
+structure Offline.Schedule where
+  line : Nat → Nat
+  snapshot : Nat → List Record
+
+def Offline.published (a : Offline) (s : Offline.Schedule) : Nat → List Published
+  | 0 => []
+  | n + 1 => a.published s n ++ a.publication (s.prev n) (s.line n) (s.snapshot n)
 ```
 
 ### `structure Offline`
@@ -96,12 +114,21 @@ The offline part is a function of a snapshot of the raw record, a finite list of
 What it makes of a snapshot is the clean data of the snapshot's statements (`CleanStream.CleanOf`): of each window, the vendor's last word, read once its window had begun, if it keeps market's rules, each k-line at its place, the dates rising; a window whose last word breaks them has no k-line. `Offline.construction`, by `construct`, meets it (`Offline.construction_spec`), and the spec fixes it (`Offline.Spec.clean_eq`). Of a snapshot of one statement it asks that a bar that keeps market's rules, said once its window had begun, be in the clean data (`Offline.Spec.clean_has`), so an offline part that gives nothing meets no spec (`Offline.nothing_no_spec`, on the sample's bar). No process does what an offline part that meets its spec does (`Offline.Spec.not_process`, from `CleanStream.no_process_raw`): that is why acquisition has two parts.
 
 ### `def Offline.topic`
-The clean topic at the line `T`, a date: the front part of the snapshot's clean data, the k-lines before the first one dated at or after `T`. The line is free here; that it is behind the snapshot, at the windows confirmed, is the design's.
+The front part of the snapshot's clean data at the line `T`, a date, what the clean topic's k-lines are after a publication at `T` of the snapshot (`Offline.Spec.published_klines`): the k-lines before the first one dated at or after `T`. The line is free here; that it is behind the snapshot, at the windows confirmed, is the design's.
 
 ### What it gives
-- The clean topic holds the clean data of the snapshot's statements on the windows before the line (`Offline.Spec.topic_clean`).
+- The front part is the clean data of the snapshot's statements on the windows before the line (`Offline.Spec.topic_clean`).
 - While no window before the line has its last word changed, a later snapshot and a later line only add to it (`Offline.Spec.topic_grows`); a bar said again unchanged changes no last word (`CleanStream.lastWord_said_again`).
-- It grows only if each k-line it holds is still the vendor's last word, and no window before one of them has gained a k-line (`Offline.Spec.topic_grows_only`). Where either fails, the topic cannot be added to: the design makes a new version of it.
+- It grows only if each k-line it holds is still the vendor's last word, and no window before one of them has gained a k-line (`Offline.Spec.topic_grows_only`). Where either fails, the clean topic cannot be added to: the design makes a new version of it.
+
+### `def Offline.publication`, `structure Offline.Schedule`, `def Offline.published`
+The clean topic is published in turn, one publication after another, how often being the design's. A publication at the line `T`, after one at `T₀`, of a snapshot, is the k-lines of the snapshot's front part at `T` after as many as its front part at `T₀` holds, then the mark of `T`. A schedule gives each publication's line and snapshot, in turn (`Schedule.prev` the line before, 0 before the first); its publications agree when each line is at or after the one before and each snapshot has the same last word as the one before on each window before the line before (`Schedule.Agrees`). What a schedule's first `n` publications put on the clean topic, one after another, is a version of it while they agree (`Offline.published`). The lines and the snapshots are free here: that a line is behind its snapshot, at the windows confirmed, is the design's.
+
+### What the publications give
+- Each publication adds to the version: it grows as a log does (`Offline.published_le`).
+- After each publication the version's line is that publication's (`Offline.published_line`).
+- Of an offline part that meets its spec, the publications agreeing, after each publication the version's k-lines are that publication's clean topic (`Offline.Spec.published_klines`), and so the clean data of its snapshot's statements on the windows before its line (`Offline.Spec.published_clean`).
+- Of an offline part that meets its spec, the k-lines do not tell the line, not even of a version that holds k-lines: no function of a version's k-lines gives its line after each publication that leaves some (`Offline.Spec.klines_not_line`). The snapshot of one statement of the sample's bar, published at the line one after its date and at the line two after, holds the same k-lines, the window between with none (`front_all`: a front part holds the whole series when every k-line of it is dated before the line).
 
 ## Acquisition
 
@@ -121,18 +148,18 @@ Acquisition is its two parts, and its spec each part's. Some acquisition meets i
 ## Acquisition in a working space
 
 ```lean
-abbrev In := Log Record × Log KLine
+abbrev In := Log Record × Log Published
 abbrev Out := ∀ κ : Kind, Log κ.Msg
 
 def run (a : Acquisition) : Process In Out :=
   Process.pi fun κ => match κ with
     | .raw => a.online.raw ⊚ Process.fst
     | .semiClean => a.online.semiClean ⊚ a.online.raw ⊚ Process.fst
-    | .clean => feed ⊚ Process.snd
+    | .clean => Process.snd
 ```
 
 ### `In`, `Out`, `run`
-A working space is a network of processes, and the offline part is none: so a version of the clean topic enters the network as an input log, beside the vendor's records, and acquisition passes it on (`CleanStream.feed`, the process that passes its input on). `run` is acquisition as one process of the two: the raw topic and the semi-clean topic from the vendor's records, the clean topic the version given. Each topic is what `run` writes of its own input alone (`raw_topic`, `semiClean_topic`, `clean_topic`). Of an acquisition that meets its spec, the raw topic is the vendor's records (`Spec.run_raw`); the semi-clean topic, the period above 0, what the settling process gives of them (`Spec.run_semiClean`); the clean topic, given the version the offline part makes of a snapshot at a line, a modelling choice of the working space, the clean data of the snapshot's statements before the line (`Spec.run_clean`); and given the offline part's clean data of a finite raw topic on time, the semi-clean and the clean topics are one (`Spec.run_agree`).
+A working space is a network of processes, and the offline part is none: so a version of the clean topic enters the network as an input log, beside the vendor's records, and acquisition passes it on. `run` is acquisition as one process of the two: the raw topic and the semi-clean topic from the vendor's records, the clean topic the version given. Each topic is what `run` writes of its own input alone (`raw_topic`, `semiClean_topic`, `clean_topic`). Of an acquisition that meets its spec, the raw topic is the vendor's records (`Spec.run_raw`); the semi-clean topic, the period above 0, what the settling process gives of them (`Spec.run_semiClean`); the clean topic, given the version the offline part makes of publications that agree, after one of them, a modelling choice of the working space, that version, its k-lines the clean data of the publication's snapshot's statements before its line, and its line that publication's (`Spec.run_clean`); and on a finite raw topic on time, the period above 0, the semi-clean topic is the offline part's clean data of it, whatever the clean topic (`Spec.run_agree`).
 
 ### `end`
 `end` closes the `noncomputable section` the file opened.

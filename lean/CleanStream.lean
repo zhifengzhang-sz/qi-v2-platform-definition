@@ -25,21 +25,22 @@ Every finite feed has it (`cleanOf_construct`), but no process gives it (`no_pro
 always say a later word on a window, and a process never takes back what it has given. A process
 whose every k-line is always a last word gives nothing (`final_gives_nothing`).
 
-The design takes two routes from this (`docs/designs/acquisition.md`). Route 1: the clean data is made
-outside the stream, from a snapshot, by a function that is no process (`construct`,
-`construct_not_process`), and passed into the stream as it is (`feed`, `store_route`). Route 2: the
-settling rule on the raw topic of statements and watermarks (`Record`, `settle`, `settleP`), which
-gives no clean data but the raw topic's semi-clean series: of each window, the vendor's last word as of
-the first watermark due for it, its settled word (`SettledWord`, `SemiCleanOf`). A raw topic has one
-semi-clean series at most (`SemiCleanOf.unique`); with a period above 0, the settling process gives
-it on every raw topic, and every process that does gives what the settling process gives
-(`settleP_semiClean`, `semiClean_iff`).
+The design takes two routes from this (`docs/designs/acquisition.md`). Route 1: the clean data is
+made outside the stream, from a snapshot, by a function that is no process (`construct`,
+`construct_not_process`), and passed into a stream of k-lines as it is (`feed`, `store_route`); in a
+working space the clean topic carries the marks of its lines besides (`lean/Acquisition.lean`).
+Route 2: the settling rule on the raw topic of statements and watermarks (`Record`, `settle`,
+`settleP`), which gives no clean data but the raw topic's semi-clean series: of each window, the
+vendor's last word as of the first watermark due for it, its settled word (`SettledWord`,
+`SemiCleanOf`). A raw topic has one semi-clean series at most (`SemiCleanOf.unique`); with a period
+above 0, the settling process gives it on every raw topic, and every process that does gives what
+the settling process gives (`settleP_semiClean`, `semiClean_iff`).
 
 Both routes are acquisition's, as its two parts (`lean/Acquisition.lean`): the online part, which
 writes the raw topic and gives its semi-clean series, and the offline part, which makes a snapshot's
-clean data, as no process does. The clean topic holds the front part of that clean data, before a
-line, which is the clean data of the snapshot's statements on the windows before the line (`front`,
-`CleanOf.front`).
+clean data, as no process does. The clean topic's k-lines are the front part of that clean data,
+before a line, which is the clean data of the snapshot's statements on the windows before the line
+(`front`, `CleanOf.front`).
 -/
 
 namespace CleanStream
@@ -542,7 +543,9 @@ theorem final_gives_nothing (P : Process Feed (Log KLine))
 The first route the design takes from `no_process` (`docs/designs/acquisition.md`): the clean data is
 made outside the streaming system, from a snapshot of the feed, a finite list of statements taken as
 complete, by a function (`construct`) that is no process (`construct_not_process`); it is stored, and
-acquisition passes the stored clean series into the stream, cleaning nothing (`feed`). -/
+acquisition passes the stored clean series into the stream, cleaning nothing (`feed`). The route is
+modelled here on a stream of k-lines alone; in a working space the clean topic carries the marks of
+its lines besides (`Acquisition.Published`, `lean/Acquisition.lean`). -/
 
 /-- Whether a statement is a last word in a snapshot: read once its window had begun, and no later
 statement so read is of its window. -/
@@ -2017,14 +2020,14 @@ theorem SemiCleanOf.bar_before {p d : Nat} {r r' : Log Record} {c c' : Log KLine
 
 /-! ## The front part of the clean data
 
-The clean topic is fed from a snapshot's clean data up to a line, a date: it holds the front part,
-the k-lines before the first one dated at or after the line (`front`; acquisition's offline part,
-`lean/Acquisition.lean`). That front part is the clean data of the snapshot's statements on the
-windows before the line (`CleanOf.front`). The clean data reads the record by each window's last word
-alone (`CleanOf.of_lastWord`): while no window before the line has its last word changed, a later
-snapshot and a later line only add to the front part (`CleanOf.front_grows`), a bar said again
-unchanged changing nothing (`lastWord_said_again`); and the front part grows only if each k-line it
-holds is still the vendor's last word and no window before one of them has gained a k-line
+The clean topic is published from a snapshot's clean data up to a line, a date: its k-lines are the
+front part, the k-lines before the first one dated at or after the line (`front`; acquisition's
+offline part, `lean/Acquisition.lean`). That front part is the clean data of the snapshot's
+statements on the windows before the line (`CleanOf.front`). The clean data reads the record by each
+window's last word alone (`CleanOf.of_lastWord`): while no window before the line has its last word
+changed, a later snapshot and a later line only add to the front part (`CleanOf.front_grows`), a bar
+said again unchanged changing nothing (`lastWord_said_again`); and the front part grows only if each
+k-line it holds is still the vendor's last word and no window before one of them has gained a k-line
 (`CleanOf.front_grows_last`, `CleanOf.front_grows_before`). -/
 
 /-- A beginning of a well-formed k-line stream is one. -/

@@ -203,6 +203,10 @@ theorem ofList_le_append (l l' : List α) : ofList l ≤ ofList (l ++ l') := by
     rw [List.getElem?_eq_none_iff.mpr hn] at h'
     cases h'
 
+/-- Two finite logs are one only if their lists are. -/
+theorem ofList_inj {l l' : List α} (h : ofList l = ofList l') : l = l' :=
+  List.ext_getElem? fun n => congrArg (fun s => s.get n) h
+
 end Log
 
 /-- No view that replaces a message already given is a process of the log. Compaction is one: for two

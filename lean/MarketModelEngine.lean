@@ -2,16 +2,18 @@ import Kahn
 import Topic
 import Contract.Market
 import Contract.Chanlun
+import Acquisition
 
 /-!
 # The market model engine
 
-Optional. It reads acquisition's semi-clean topic and clean topic, two series of market's `KLine`,
-each with its own places, and publishes one topic of its own, of its results (`Result`), each one of
-chanlun's records (`lean/Contract/Chanlun.lean`). It merges the two into the current k-line series
-and works on that series (`docs/designs/acquisition.md`, The readers); its spec is stated of it
-(`docs/designs/spec.md`, The market model engine), and the merge is not defined here. It is a worker, which gives its results, and a publisher, which writes them to its topic. The worker
-reads the two topics' logs side by side, as a pair, and the publisher writes one log. How the worker
+Optional. It reads acquisition's semi-clean topic, a series of market's `KLine`, and its clean
+topic, k-lines and the marks of its lines (`Acquisition.Published`), each series with its own
+places, and publishes one topic of its own, of its results (`Result`), each one of chanlun's records
+(`lean/Contract/Chanlun.lean`). Its spec is to be stated of the current k-line series it merges from
+the two (`docs/designs/spec.md`, The market model engine); the merge is not defined here. It is a
+worker, which gives its results, and a publisher, which writes them to its topic. The worker reads
+the two topics' logs side by side, as a pair, and the publisher writes one log. How the worker
 computes its results is the implementation's.
 -/
 
@@ -49,7 +51,7 @@ def MarketModelEngine.Result.Keeps : MarketModelEngine.Result → Prop
 structure MarketModelEngine where
   /-- the worker: reads the semi-clean topic and the clean topic, its two series, and gives its
   results -/
-  worker : Process (Log Market.KLine × Log Market.KLine) (Log MarketModelEngine.Result)
+  worker : Process (Log Market.KLine × Log Acquisition.Published) (Log MarketModelEngine.Result)
   /-- the publisher: writes the worker's results to its own topic -/
   publisher : Process (Log MarketModelEngine.Result) (Log MarketModelEngine.Result)
 

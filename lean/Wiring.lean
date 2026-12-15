@@ -30,20 +30,22 @@ The components as one working space, of one series, wired by the topics:
 Each topic is named by the naming (`Naming`) from the series' signature and the topic's kind: so no
 two topics of the working space have one name (`names_distinct`, a theorem). The raw topic carries
 acquisition's records (`CleanStream.Record`), the vendor's statements and watermarks; the semi-clean
-and the clean topics carry market's `KLine`, and the engine's topic its results
+topic carries market's `KLine`, the clean topic k-lines and the marks of its lines
+(`Acquisition.Published`), and the engine's topic its results
 (`MarketModelEngine.Result`), each one of chanlun's records. What warehousing pushes for the raw
 topic is a log of its records, and each of visualization's logs is of the type of its topic's
 messages.
 
 Of an acquisition that meets its spec, the raw topic is the vendor's records (`raw_topic_spec`), the
 semi-clean topic, the period above 0, what the settling process gives of them
-(`semiClean_topic_spec`), and a version of the clean topic its offline part makes of a snapshot at a
-line holds the clean data of the snapshot's statements on the windows before the line
-(`clean_topic_version`). That the clean input log is a version the offline part makes, of a snapshot
-read from the raw topic's table, is a modelling choice, not a theorem: the network does not give it.
-Given it as hypotheses, with warehousing's and acquisition's specs, the snapshot is a beginning of
-the vendor's records, and the clean topic holds its clean data before the line
-(`clean_topic_of_table`).
+(`semiClean_topic_spec`), and given the version of the clean topic its offline part makes, after one
+of its publications, the publications agreeing, the clean topic is that version, its k-lines the
+clean data of the publication's snapshot's statements on the windows before its line, and its line
+that publication's (`clean_topic_version`). That the clean input log is a version the offline part
+makes, of snapshots read from the raw topic's table, is a modelling choice, not a theorem: the
+network does not give it. Given it as hypotheses, the publications agreeing, with warehousing's and
+acquisition's specs, the publication's snapshot is a beginning of the vendor's records, and the
+clean topic holds its clean data before the line (`clean_topic_of_table`).
 
 What leaves the system: warehousing's push and visualization's logs. The engine may be missing: a
 working space without it has acquisition, warehousing and visualization alone, and then
@@ -68,10 +70,10 @@ inductive Input where
   /-- a version of the clean topic -/
   | clean
 
-/-- The messages of each input log: acquisition's records, and market's k-lines. -/
+/-- The messages of each input log: acquisition's records, and the clean topic's messages. -/
 @[reducible] def InputMsg : Input → Type
   | .vendor => CleanStream.Record
-  | .clean => Market.KLine
+  | .clean => Acquisition.Published
 
 /-- The input logs. -/
 abbrev Inputs := ∀ i : Input, Log (InputMsg i)
@@ -216,7 +218,7 @@ def Output : Workspace.Component → Type
 def OutputMsg : (c : Workspace.Component) → S.Output c → Type
   | .warehousing, _ => CleanStream.Record
   | .visualization, .semiClean => Market.KLine
-  | .visualization, .clean => Market.KLine
+  | .visualization, .clean => Acquisition.Published
   | .visualization, .results _ => MarketModelEngine.Result
   | .acquisition, o => nomatch o
   | .marketModelEngine, o => nomatch o
@@ -245,7 +247,7 @@ def enginePart : Process S.Topics (engineOut S.engine → Log MarketModelEngine.
   Process.proj (κ := fun c => ∀ t : S.Topic c, Log (S.topic c t).Msg) .marketModelEngine
 
 /-- The semi-clean topic and the clean topic, side by side, from acquisition's topics. -/
-def seriesPart : Process AcqTopics (Log Market.KLine × Log Market.KLine) :=
+def seriesPart : Process AcqTopics (Log Market.KLine × Log Acquisition.Published) :=
   Process.pair (Process.proj (κ := fun κ : Acquisition.Kind => Log κ.Msg) .semiClean)
     (Process.proj (κ := fun κ : Acquisition.Kind => Log κ.Msg) .clean)
 
@@ -331,15 +333,19 @@ theorem semiClean_topic_spec {p d : Nat} (hp : 0 < p) (h : S.acquisition.Spec p 
   rw [S.acquisition_topics i]
   exact h.run_semiClean hp _ _
 
-/-- Of an acquisition that meets its spec, a version of the clean topic its offline part makes of a
-snapshot at a line holds the clean data of the snapshot's statements on the windows before the
-line. -/
-theorem clean_topic_version {p d : Nat} (h : S.acquisition.Spec p d) (i : Inputs) {T : Nat}
-    {l : List CleanStream.Record} (hc : i .clean = Log.ofList (S.acquisition.offline.topic T l)) :
-    CleanStream.CleanOf (Log.ofList (CleanStream.before T (CleanStream.feedOf l)))
-      (S.workspace.topics i .acquisition .clean) := by
+/-- Of an acquisition that meets its spec, given the version of the clean topic its offline part makes
+of publications that agree, after one of them: the clean topic is that version, its k-lines the clean
+data of that publication's snapshot's statements on the windows before its line, and its line that
+publication's. -/
+theorem clean_topic_version {p d : Nat} (h : S.acquisition.Spec p d) (i : Inputs)
+    {s : Acquisition.Offline.Schedule} (hs : s.Agrees) {n : Nat}
+    (hc : i .clean = Log.ofList (S.acquisition.offline.published s (n + 1))) :
+    ∃ c, S.workspace.topics i .acquisition .clean = Log.ofList c ∧
+      CleanStream.CleanOf (Log.ofList (CleanStream.before (s.line n)
+        (CleanStream.feedOf (s.snapshot n)))) (Log.ofList (Acquisition.klinesOf c)) ∧
+      Acquisition.lineOf c = s.line n := by
   rw [S.clean_topic i, hc]
-  exact h.offline.topic_clean T l
+  exact h.run_clean (i .vendor) hs n
 
 /-- The engine's topic holds what the engine writes from acquisition's topics: nothing without the
 engine, and with it what its publisher writes of the results its worker gives from the semi-clean
@@ -392,19 +398,22 @@ theorem raw_snapshot_spec {p d : Nat} (hw : S.warehousing.Spec) (ha : S.acquisit
   rw [← S.raw_topic_spec ha i]
   exact S.raw_snapshot_topic hw i l hl
 
-/-- Of a warehousing and an acquisition that meet their specs, given a version of the clean topic the
-offline part makes of a snapshot read from the raw topic's table, each record at its place, at a
-line: the snapshot is a
-beginning of the vendor's records, and the clean topic holds the clean data of the snapshot's
-statements on the windows before the line. -/
+/-- Of a warehousing and an acquisition that meet their specs, given the version of the clean topic the
+offline part makes of publications that agree, after one of them, whose snapshot is read from the raw
+topic's table, each record at its place: the snapshot is a beginning of the vendor's records, and the
+clean topic is that version, its k-lines the clean data of the snapshot's statements on the windows
+before the publication's line, and its line that publication's. -/
 theorem clean_topic_of_table {p d : Nat} (hw : S.warehousing.Spec) (ha : S.acquisition.Spec p d)
-    (i : Inputs) {T : Nat} {l : List CleanStream.Record}
-    (hl : ∀ n m, l[n]? = some m → (S.workspace.tableRows S.table i).has ⟨⟨(), rfl⟩, n, m⟩)
-    (hc : i .clean = Log.ofList (S.acquisition.offline.topic T l)) :
-    Log.ofList l ≤ i .vendor ∧
-      CleanStream.CleanOf (Log.ofList (CleanStream.before T (CleanStream.feedOf l)))
-        (S.workspace.topics i .acquisition .clean) :=
-  ⟨S.raw_snapshot_spec hw ha i l hl, S.clean_topic_version ha i hc⟩
+    (i : Inputs) {s : Acquisition.Offline.Schedule} (hs : s.Agrees) {n : Nat}
+    (hl : ∀ m r, (s.snapshot n)[m]? = some r →
+      (S.workspace.tableRows S.table i).has ⟨⟨(), rfl⟩, m, r⟩)
+    (hc : i .clean = Log.ofList (S.acquisition.offline.published s (n + 1))) :
+    Log.ofList (s.snapshot n) ≤ i .vendor ∧
+      ∃ c, S.workspace.topics i .acquisition .clean = Log.ofList c ∧
+        CleanStream.CleanOf (Log.ofList (CleanStream.before (s.line n)
+          (CleanStream.feedOf (s.snapshot n)))) (Log.ofList (Acquisition.klinesOf c)) ∧
+        Acquisition.lineOf c = s.line n :=
+  ⟨S.raw_snapshot_spec hw ha i _ hl, S.clean_topic_version ha i hs hc⟩
 
 /-- Visualization's logs are what it gives from the semi-clean topic, the clean topic and the
 engine's. -/

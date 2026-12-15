@@ -1,6 +1,16 @@
 {"version": "0.2.0",
  "parts":
- [{"uses":
+ [{"uses": [],
+   "type": "Nat → Nat",
+   "structure": "Acquisition.Offline.Schedule",
+   "name": "Acquisition.Offline.Schedule.line",
+   "doc": "each publication's line"},
+  {"uses": [],
+   "type": "Nat → List CleanStream.Record",
+   "structure": "Acquisition.Offline.Schedule",
+   "name": "Acquisition.Offline.Schedule.snapshot",
+   "doc": "each publication's snapshot"},
+  {"uses":
    ["Acquisition.Offline.clean",
     "CleanStream.CleanOf.complete",
     "CleanStream.CleanOf.last",
@@ -1289,7 +1299,7 @@
     "Market.KLine.open",
     "Market.KLine.volume"],
    "type":
-   "Kahn.Process (Kahn.Log Market.KLine × Kahn.Log Market.KLine) (Kahn.Log MarketModelEngine.Result)",
+   "Kahn.Process (Kahn.Log Market.KLine × Kahn.Log Acquisition.Published) (Kahn.Log MarketModelEngine.Result)",
    "structure": "MarketModelEngine",
    "name": "MarketModelEngine.worker",
    "doc":
