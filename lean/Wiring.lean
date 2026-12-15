@@ -16,11 +16,12 @@ The components as one working space, of one series, wired by the topics:
 * acquisition, one in a working space, reads the vendor's records and a version of the clean topic,
   which its offline part gives from outside the network, and writes its three topics, one of each
   kind: raw, semi-clean, clean (`Acquisition.run`);
-* warehousing reads the raw topic and pushes it into the database: its table holds what the
-  consumer pushes for it, each record with its place, in no order (`table_rows`), so that a snapshot
-  is read back from the table, a beginning of what was pushed (`raw_snapshot`). It pushes no other
-  topic: in the design the clean data is made offline, in the database, and the clean topic is fed
-  from there, which is not modelled here; the semi-clean topic is a function of the raw topic;
+* warehousing reads the raw topic and pushes it into the database: its table holds what the consumer
+  pushes for it, each record with its place, in no order (`table_rows`), so that a snapshot is read
+  back from the table, a beginning of what was pushed (`raw_snapshot`), and, of a warehousing that
+  meets its spec, of the raw topic (`raw_snapshot_topic`). It pushes no other topic: in the design
+  the clean data is made offline, in the database, and the clean topic is fed from there, which is
+  not modelled here; the semi-clean topic is a function of the raw topic;
 * the market model engine, when the working space has one, reads the semi-clean topic and the clean
   topic and writes its own topic, its series' chanlun results;
 * visualization reads the semi-clean topic, the clean topic and the engine's, and gives one log for
@@ -40,8 +41,9 @@ semi-clean topic, the period above 0, what the settling process gives of them
 line holds the clean data of the snapshot's statements on the windows before the line
 (`clean_topic_version`). That the clean input log is a version the offline part makes, of a snapshot
 read from the raw topic's table, is a modelling choice, not a theorem: the network does not give it.
-Given it as hypotheses, the snapshot is a beginning of what warehousing pushed for the raw topic,
-and the clean topic holds its clean data before the line (`clean_topic_of_table`).
+Given it as hypotheses, with warehousing's and acquisition's specs, the snapshot is a beginning of
+the vendor's records, and the clean topic holds its clean data before the line
+(`clean_topic_of_table`).
 
 What leaves the system: warehousing's push and visualization's logs. The engine may be missing: a
 working space without it has acquisition, warehousing and visualization alone, and then
@@ -371,18 +373,38 @@ theorem raw_snapshot (i : Inputs) (l : List CleanStream.Record)
     Log.ofList l ≤ S.warehousing.consumer CleanStream.Record (S.acquisitions i .raw) :=
   fun n m hm => (S.table_rows i n m).mp (hl n m hm)
 
-/-- Of an acquisition that meets its spec, given a version of the clean topic its offline part makes
-of a snapshot read from the raw topic's table, at a line: the snapshot is a beginning of what
-warehousing pushed for the raw topic, and the clean topic holds the clean data of the snapshot's
+/-- Of a warehousing that meets its spec, a snapshot read from the raw topic's table, each record at
+its place, is a beginning of the raw topic. -/
+theorem raw_snapshot_topic (hw : S.warehousing.Spec) (i : Inputs) (l : List CleanStream.Record)
+    (hl : ∀ n m, l[n]? = some m → (S.workspace.tableRows S.table i).has ⟨⟨(), rfl⟩, n, m⟩) :
+    Log.ofList l ≤ S.workspace.topics i .acquisition .raw := by
+  have h := S.raw_snapshot i l hl
+  rw [hw.consumer] at h
+  rw [S.acquisition_topics i]
+  exact h
+
+/-- Of a warehousing and an acquisition that meet their specs, a snapshot read from the raw topic's
+table, each record at its place, is a beginning of the vendor's records. -/
+theorem raw_snapshot_spec {p d : Nat} (hw : S.warehousing.Spec) (ha : S.acquisition.Spec p d)
+    (i : Inputs) (l : List CleanStream.Record)
+    (hl : ∀ n m, l[n]? = some m → (S.workspace.tableRows S.table i).has ⟨⟨(), rfl⟩, n, m⟩) :
+    Log.ofList l ≤ i .vendor := by
+  rw [← S.raw_topic_spec ha i]
+  exact S.raw_snapshot_topic hw i l hl
+
+/-- Of a warehousing and an acquisition that meet their specs, given a version of the clean topic the
+offline part makes of a snapshot read from the raw topic's table, each record at its place, at a
+line: the snapshot is a
+beginning of the vendor's records, and the clean topic holds the clean data of the snapshot's
 statements on the windows before the line. -/
-theorem clean_topic_of_table {p d : Nat} (h : S.acquisition.Spec p d) (i : Inputs) {T : Nat}
-    {l : List CleanStream.Record}
+theorem clean_topic_of_table {p d : Nat} (hw : S.warehousing.Spec) (ha : S.acquisition.Spec p d)
+    (i : Inputs) {T : Nat} {l : List CleanStream.Record}
     (hl : ∀ n m, l[n]? = some m → (S.workspace.tableRows S.table i).has ⟨⟨(), rfl⟩, n, m⟩)
     (hc : i .clean = Log.ofList (S.acquisition.offline.topic T l)) :
-    Log.ofList l ≤ S.warehousing.consumer CleanStream.Record (S.acquisitions i .raw) ∧
+    Log.ofList l ≤ i .vendor ∧
       CleanStream.CleanOf (Log.ofList (CleanStream.before T (CleanStream.feedOf l)))
         (S.workspace.topics i .acquisition .clean) :=
-  ⟨S.raw_snapshot i l hl, S.clean_topic_version h i hc⟩
+  ⟨S.raw_snapshot_spec hw ha i l hl, S.clean_topic_version ha i hc⟩
 
 /-- Visualization's logs are what it gives from the semi-clean topic, the clean topic and the
 engine's. -/

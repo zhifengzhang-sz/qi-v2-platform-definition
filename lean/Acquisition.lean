@@ -36,10 +36,11 @@ version of the clean topic enters the network as an input log, which acquisition
 `CleanStream.feed`): the offline part gives it from outside the network. That the clean input log is
 a version the offline part makes, of a snapshot of the raw record, is a modelling choice, not a
 theorem: the network does not give it. `Spec.run_clean` states what the clean topic holds given such
-a version, and `Wiring.clean_topic_of_table` ties the snapshot to the raw topic's table. Of an
-acquisition that meets its spec, the two parts agree: on a raw topic on time, the period above 0,
-the semi-clean topic is the offline part's clean data (`Spec.semiClean_eq_clean`), and on any raw
-topic they hold the same bar of a window settled and not said again after (`Spec.bar_iff`).
+a version, and `Wiring.clean_topic_of_table`, given a snapshot read from the raw topic's table, that
+it is a beginning of the vendor's records. Of an acquisition that meets its spec, the two parts
+agree: on a raw topic on time, the period above 0, the semi-clean topic is the offline part's clean
+data (`Spec.semiClean_eq_clean`), and on any raw topic they hold the same bar of a window settled
+and not said again after (`Spec.bar_iff`).
 -/
 
 noncomputable section
@@ -145,6 +146,21 @@ def Offline.construction : Offline := ⟨fun l => construct (feedOf l)⟩
 /-- Some offline part meets its spec. -/
 theorem Offline.construction_spec : Offline.construction.Spec :=
   ⟨fun l => cleanOf_construct (feedOf l)⟩
+
+/-- What the spec asks of a snapshot of one statement: a bar that keeps market's rules, said once its
+window had begun, is in the clean data of that snapshot. -/
+theorem Offline.Spec.clean_has {a : Offline} (h : a.Spec) {b : Bar} (hkeeps : (b.kline 0).Keeps)
+    {t : Nat} (hb : b.date ≤ t) :
+    ∃ n k, (Log.ofList (a.clean [Record.said ⟨b, t⟩])).get n = some k ∧ barOf k = b :=
+  (h.clean [Record.said ⟨b, t⟩]).complete b
+    (lastWord_one b t (by simp [Statement.begun, hb])) hkeeps
+
+/-- An offline part that gives nothing meets no spec: the snapshot of one statement of the sample's
+bar `b₀`, which keeps market's rules, has it in its clean data. -/
+theorem Offline.nothing_no_spec : ¬ (⟨fun _ => []⟩ : Offline).Spec := by
+  intro h
+  obtain ⟨n, k, hk, _⟩ := h.clean_has (b := b₀) ⟨by decide, by decide, by decide⟩ (Nat.le_refl t₀)
+  cases hk
 
 /-- The spec fixes a snapshot's clean data: it is what `construct` makes of the snapshot's statements. -/
 theorem Offline.Spec.clean_eq {a : Offline} (h : a.Spec) (l : List Record) :
