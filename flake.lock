@@ -13,11 +13,11 @@
       },
       "locked": {
         "dir": "kit",
-        "lastModified": 1795198476,
-        "narHash": "sha256-H+D+80VdJJxlK7pdbXPOHYHqX+2SBx3b53cOJsqGPoQ=",
+        "lastModified": 1795269980,
+        "narHash": "sha256-Tu8F/NSHKu/iLKar+qHDTDoOZziClIdjkFqAE1MB5tM=",
         "owner": "zhifengzhang-sz",
         "repo": "qi-v2-nix",
-        "rev": "dc266e9de5497a81f5f4fbef0cf208b87aa5ce91",
+        "rev": "321c4041c422629d3307813fcc7815f79f7426e8",
         "type": "github"
       },
       "original": {
