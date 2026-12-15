@@ -2022,16 +2022,25 @@ two routes). The online part is two processes: one writes the raw topic, the oth
 semi-clean topic from it (`Online`). Its input is the raw topic's records, the vendor's statements as
 read and the watermarks acquisition writes as it reads: that the input holds the watermarks already,
 each one true, is a modelling choice, not a theorem. The offline part is a function of a snapshot of
-the raw record: it makes the snapshot's clean data, the clean store (`Offline`). No process does what
-an offline part that meets its spec does (`Offline.Spec.not_process`), which is why acquisition has
-two parts.
+the raw record: it makes the snapshot's clean data, one series of k-lines (`Offline`). No process does
+what an offline part that meets its spec does (`Offline.Spec.not_process`), which is why acquisition
+has two parts. The design's clean store keeps each snapshot's series under its snapshot; it is not
+modelled here.
 
-The clean topic is fed from the clean store up to a line, a date: it holds the store's front part,
+The clean topic is fed from a snapshot's clean data up to a line, a date: it holds the front part,
 the k-lines before the first one dated at or after the line (`front`, `Offline.topic`). That front
 part is the clean data of the snapshot's statements on the windows before the line
-(`CleanOf.front`); and while nothing is said of a window before the line, a later snapshot and a later
-line only add to it (`CleanOf.front_grows`). That the topic is made again, as a new version, when
-what it holds has to change is the design's, not this definition's. -/
+(`CleanOf.front`). The clean data reads the record by each window's last word alone
+(`CleanOf.of_lastWord`): while no window before the line has its last word changed, a later snapshot
+and a later line only add to the topic (`Offline.Spec.topic_grows`), a bar said again unchanged
+changing nothing (`lastWord_said_again`); and the topic grows only if each k-line it holds is still
+the vendor's last word and no window before one of them has gained a k-line
+(`Offline.Spec.topic_grows_only`). That the topic is then made again, as a new version, is the
+design's, not this definition's.
+
+Of an acquisition that meets its spec, the two parts agree: on a raw topic on time the semi-clean
+topic is the offline part's clean data (`Acquisition.Spec.semiClean_eq_clean`), and on any raw topic
+they hold the same bar of a window settled and not said again after (`Acquisition.Spec.bar_iff`). -/
 
 /-- A beginning of a well-formed k-line stream is one. -/
 theorem Valid.of_le {c c' : Log KLine} (h : c ≤ c') (hv : Valid c') : Valid c where
@@ -2085,13 +2094,39 @@ theorem lastWord_before (T : Nat) (l : List Statement) (b : Bar) :
         · exact absurd hT h
         · exact ⟨hl, hT⟩
 
-/-- Statements on windows at or after the line leave the statements before the line as they were. -/
-theorem before_append {T : Nat} (l m : List Statement) (hm : ∀ st ∈ m, T ≤ st.bar.date) :
-    before T (l ++ m) = before T l := by
-  have hnil : before T m = [] :=
-    List.filter_eq_nil_iff.mpr fun st hst hd => Nat.not_lt.mpr (hm st hst) (of_decide_eq_true hd)
-  unfold before at hnil ⊢
-  rw [List.filter_append, hnil, List.append_nil]
+/-- Statements on windows at or after the line leave the last word on each window before the line as
+it was. -/
+theorem lastWord_append_after {T : Nat} (l m : List Statement) (hm : ∀ st ∈ m, T ≤ st.bar.date)
+    {b : Bar} (hb : b.date < T) :
+    LastWord (Log.ofList (l ++ m)) b ↔ LastWord (Log.ofList l) b :=
+  lastWord_append_of b m l fun st hst _ hd => by
+    have := hm st hst
+    omega
+
+/-- A bar said again unchanged, the vendor's last word on its window already, leaves every last word
+as it was. -/
+theorem lastWord_said_again {l : List Statement} {st : Statement}
+    (hst : LastWord (Log.ofList l) st.bar) (b : Bar) :
+    LastWord (Log.ofList (l ++ [st])) b ↔ LastWord (Log.ofList l) b := by
+  rw [lastWord_snoc_iff]
+  constructor
+  · rintro (⟨_, rfl⟩ | ⟨h, _⟩)
+    · exact hst
+    · exact h
+  · intro h
+    by_cases hb : st.begun = true
+    · by_cases hd : st.bar.date = b.date
+      · exact Or.inl ⟨hb, hst.unique h hd⟩
+      · exact Or.inr ⟨h, fun _ => hd⟩
+    · exact Or.inr ⟨h, fun hb' => absurd hb' hb⟩
+
+/-- The clean data reads a feed by its last words alone: a feed with the same last words has the same
+clean data. -/
+theorem CleanOf.of_lastWord {s s' : Feed} {c : Log KLine} (hs : ∀ b, LastWord s b ↔ LastWord s' b)
+    (h : CleanOf s c) : CleanOf s' c where
+  valid := h.valid
+  last n k hk := (hs _).mp (h.last n k hk)
+  complete b hb hk := h.complete b ((hs b).mpr hb) hk
 
 /-- The front part of a k-line series at the line `T`: its k-lines before the first one dated at or
 after `T`. -/
@@ -2175,26 +2210,72 @@ theorem CleanOf.front {l : List Statement} {c : List KLine}
     obtain ⟨n, k, hk, rfl⟩ := h.complete b hl hkeeps
     exact ⟨n, k, front_get h.valid.pairwise hk hT, rfl⟩
 
-/-- While nothing is said of a window before the line, the front part stands: a later snapshot's
-clean data has the same front part. -/
-theorem CleanOf.front_stands {l m : List Statement} {c c' : List KLine} {T : Nat}
-    (h : CleanOf (Log.ofList l) (Log.ofList c)) (h' : CleanOf (Log.ofList (l ++ m)) (Log.ofList c'))
-    (hm : ∀ st ∈ m, T ≤ st.bar.date) :
-    Log.ofList (CleanStream.front T c') = Log.ofList (CleanStream.front T c) := by
-  have h2 := h'.front T
-  rw [before_append l m hm] at h2
-  exact h2.unique (h.front T)
+/-- Of two snapshots with the same last word on each window before the line, the clean data has the
+same front part: what else the later one holds, a bar said again unchanged among it, changes
+nothing. -/
+theorem CleanOf.front_stands {l l' : List Statement} {c c' : List KLine} {T : Nat}
+    (h : CleanOf (Log.ofList l) (Log.ofList c)) (h' : CleanOf (Log.ofList l') (Log.ofList c'))
+    (hs : ∀ b, b.date < T → (LastWord (Log.ofList l') b ↔ LastWord (Log.ofList l) b)) :
+    Log.ofList (CleanStream.front T c') = Log.ofList (CleanStream.front T c) :=
+  (CleanOf.of_lastWord (fun b => by
+    rw [lastWord_before, lastWord_before]
+    exact ⟨fun ⟨hb, hT⟩ => ⟨(hs b hT).mp hb, hT⟩, fun ⟨hb, hT⟩ => ⟨(hs b hT).mpr hb, hT⟩⟩)
+    (h'.front T)).unique (h.front T)
 
-/-- While nothing is said of a window before the line `T`, a later snapshot and a later line `T'`
-only add to the front part: it grows as a log does. -/
-theorem CleanOf.front_grows {l m : List Statement} {c c' : List KLine} {T T' : Nat}
-    (h : CleanOf (Log.ofList l) (Log.ofList c)) (h' : CleanOf (Log.ofList (l ++ m)) (Log.ofList c'))
-    (hm : ∀ st ∈ m, T ≤ st.bar.date) (hT : T ≤ T') :
+/-- Of two snapshots with the same last word on each window before the line `T`, the second's front
+part at a later line `T'` only adds to the first's at `T`: it grows as a log does. -/
+theorem CleanOf.front_grows {l l' : List Statement} {c c' : List KLine} {T T' : Nat}
+    (h : CleanOf (Log.ofList l) (Log.ofList c)) (h' : CleanOf (Log.ofList l') (Log.ofList c'))
+    (hs : ∀ b, b.date < T → (LastWord (Log.ofList l') b ↔ LastWord (Log.ofList l) b))
+    (hT : T ≤ T') :
     Log.ofList (CleanStream.front T c) ≤ Log.ofList (CleanStream.front T' c') := by
-  rw [← h.front_stands h' hm]
+  rw [← h.front_stands h' hs]
   obtain ⟨rest, hr⟩ := front_mono hT c'
   rw [hr]
   exact Log.ofList_le_append _ _
+
+/-- If one snapshot's front part grows into another's, each k-line it holds is still the vendor's last
+word in the other snapshot. -/
+theorem CleanOf.front_grows_last {l' : List Statement} {c c' : List KLine} {T T' : Nat}
+    (h' : CleanOf (Log.ofList l') (Log.ofList c'))
+    (hle : Log.ofList (CleanStream.front T c) ≤ Log.ofList (CleanStream.front T' c'))
+    {n : Nat} {k : KLine} (hk : (CleanStream.front T c)[n]? = some k) :
+    LastWord (Log.ofList l') (barOf k) :=
+  h'.last n k (front_le T' c' n k (hle n k hk))
+
+/-- If one snapshot's front part grows into another's, no window before one of its k-lines has gained
+a k-line: a last word of the other snapshot that keeps market's rules, dated before a k-line the front
+part holds, is a last word of the first. -/
+theorem CleanOf.front_grows_before {l l' : List Statement} {c c' : List KLine} {T T' : Nat}
+    (h : CleanOf (Log.ofList l) (Log.ofList c)) (h' : CleanOf (Log.ofList l') (Log.ofList c'))
+    (hle : Log.ofList (CleanStream.front T c) ≤ Log.ofList (CleanStream.front T' c'))
+    {n : Nat} {k : KLine} (hk : (CleanStream.front T c)[n]? = some k)
+    {b : Bar} (hb : LastWord (Log.ofList l') b) (hkeeps : (b.kline 0).Keeps) (hd : b.date < k.date) :
+    LastWord (Log.ofList l) b := by
+  obtain ⟨n', k', hk', rfl⟩ := h'.complete b hb hkeeps
+  have hkc' : (Log.ofList c').get n = some k := front_le T' c' n k (hle n k hk)
+  have hlt : n' < n := by
+    apply Nat.lt_of_not_le
+    intro hnn
+    rcases Nat.lt_or_eq_of_le hnn with hlt | heq
+    · have := h'.valid.ascending n n' k k' hlt hkc' hk'
+      rw [barOf_date] at hd
+      omega
+    · subst heq
+      have hkk : k = k' := Option.some.inj (hkc'.symm.trans hk')
+      rw [hkk, barOf_date] at hd
+      omega
+  have hlen : n < (CleanStream.front T c).length := by
+    apply Nat.lt_of_not_le
+    intro hge
+    rw [List.getElem?_eq_none hge] at hk
+    cases hk
+  have hk'' : (CleanStream.front T c)[n']? = some ((CleanStream.front T c)[n']'(Nat.lt_trans hlt hlen)) :=
+    List.getElem?_eq_getElem _
+  have hsame : (CleanStream.front T c)[n']'(Nat.lt_trans hlt hlen) = k' :=
+    Option.some.inj ((front_le T' c' n' _ (hle n' _ hk'')).symm.trans hk')
+  rw [hsame] at hk''
+  exact h.last n' k' (front_le T c n' k' hk'')
 
 /-- Acquisition's online part: two processes. Its input is the raw topic's records, the vendor's
 statements as read and acquisition's watermarks: a modelling choice, not a theorem. -/
@@ -2226,6 +2307,20 @@ theorem Online.Spec.semiClean_eq {p d : Nat} (hp : 0 < p) {a : Online} (h : a.Sp
   rw [h.raw r] at hs
   exact hs.unique (settleP_semiClean hp r)
 
+/-- The spec asks of the semi-clean topic too: a bar that keeps market's rules, said once, once its
+window had begun, and then settled, is in it. An online part whose semi-clean topic is empty there
+meets no spec. -/
+theorem Online.Spec.semiClean_has {p d : Nat} {a : Online} (h : a.Spec p d) {b : Bar}
+    (hkeeps : (b.kline 0).Keeps) {t : Nat} (hb : b.date ≤ t) :
+    ∃ n k, (a.semiClean (Log.ofList [Record.said ⟨b, t⟩, Record.mark (due p d b)])).get n = some k ∧
+      barOf k = b := by
+  have hs := h.semiClean (Log.ofList [Record.said ⟨b, t⟩, Record.mark (due p d b)])
+  rw [h.raw] at hs
+  refine hs.complete b ⟨[Record.said ⟨b, t⟩], due p d b, Poset.refl _, Nat.le_refl _, ?_, ?_⟩ hkeeps
+  · intro t' ht'
+    simp at ht'
+  · exact lastWord_one b t (by simp [Statement.begun, hb])
+
 /-- An online part that gives nothing meets no spec: its raw topic is not the records. -/
 theorem Online.nothing_no_spec (p d : Nat) :
     ¬ (⟨Process.const Log.empty, Process.const Log.empty⟩ : Online).Spec p d := by
@@ -2235,12 +2330,12 @@ theorem Online.nothing_no_spec (p d : Nat) :
 
 /-- Acquisition's offline part: a function of a snapshot of the raw record. -/
 structure Offline where
-  /-- the clean store's k-lines, of a snapshot of the raw record -/
+  /-- the clean data of a snapshot of the raw record, one series of k-lines -/
   clean : List Record → List KLine
 
 /-- The offline part's spec. -/
 structure Offline.Spec (a : Offline) : Prop where
-  /-- the clean store holds the clean data of the snapshot's statements -/
+  /-- what it makes of a snapshot is the clean data of the snapshot's statements -/
   clean : ∀ l, CleanOf (Log.ofList (feedOf l)) (Log.ofList (a.clean l))
 
 /-- The offline part that makes a snapshot's clean data by `construct`. -/
@@ -2250,19 +2345,21 @@ def Offline.construction : Offline := ⟨fun l => construct (feedOf l)⟩
 theorem Offline.construction_spec : Offline.construction.Spec :=
   ⟨fun l => cleanOf_construct (feedOf l)⟩
 
-/-- The spec fixes the clean store: it is what `construct` makes of the snapshot's statements. -/
+/-- The spec fixes a snapshot's clean data: it is what `construct` makes of the snapshot's statements. -/
 theorem Offline.Spec.clean_eq {a : Offline} (h : a.Spec) (l : List Record) :
     Log.ofList (a.clean l) = Log.ofList (construct (feedOf l)) :=
   (h.clean l).unique (cleanOf_construct (feedOf l))
 
 /-- No process does what an offline part that meets its spec does: none gives, for every snapshot of
-the raw record, the clean store's k-lines (`no_process_raw`). -/
+the raw record, the snapshot's clean data as one series of k-lines (`no_process_raw`). Nothing is said
+here of a store that keeps every snapshot's series, each under its snapshot, and only grows. -/
 theorem Offline.Spec.not_process {a : Offline} (h : a.Spec) :
     ¬ ∃ P : Process (Log Record) (Log KLine), ∀ l, P (Log.ofList l) = Log.ofList (a.clean l) := by
   rintro ⟨P, hP⟩
   exact no_process_raw P fun l => by rw [hP]; exact h.clean l
 
-/-- The clean topic at the line `T`, fed from the clean store of the snapshot `l`: its front part. -/
+/-- The clean topic at the line `T`, fed from the clean data of the snapshot `l`: its front part. The
+line is free here: that it is behind the snapshot, at the windows confirmed, is the design's. -/
 def Offline.topic (a : Offline) (T : Nat) (l : List Record) : List KLine := front T (a.clean l)
 
 /-- The clean topic holds the clean data of the snapshot's statements on the windows before the
@@ -2271,14 +2368,26 @@ theorem Offline.Spec.topic_clean {a : Offline} (h : a.Spec) (T : Nat) (l : List 
     CleanOf (Log.ofList (before T (feedOf l))) (Log.ofList (a.topic T l)) :=
   (h.clean l).front T
 
-/-- While the raw record gains no statement of a window before the line, the clean topic only grows,
-as the snapshot and the line move on. -/
+/-- Of two snapshots with the same last word on each window before the line `T`, the second's clean
+topic at a later line `T'` only adds to the first's at `T`. -/
 theorem Offline.Spec.topic_grows {a : Offline} (h : a.Spec) {T T' : Nat} (hT : T ≤ T')
-    (l m : List Record) (hm : ∀ st ∈ feedOf m, T ≤ st.bar.date) :
-    Log.ofList (a.topic T l) ≤ Log.ofList (a.topic T' (l ++ m)) := by
-  have h' := h.clean (l ++ m)
-  rw [feedOf_append] at h'
-  exact (h.clean l).front_grows h' hm hT
+    {l l' : List Record}
+    (hs : ∀ b, b.date < T →
+      (LastWord (Log.ofList (feedOf l')) b ↔ LastWord (Log.ofList (feedOf l)) b)) :
+    Log.ofList (a.topic T l) ≤ Log.ofList (a.topic T' l') :=
+  (h.clean l).front_grows (h.clean l') hs hT
+
+/-- The clean topic grows from one snapshot to another only if each k-line it holds is still the
+vendor's last word, and no window before one of its k-lines has gained a k-line. Where either fails
+the topic cannot be added to: the reason a new version is made. -/
+theorem Offline.Spec.topic_grows_only {a : Offline} (h : a.Spec) {T T' : Nat} {l l' : List Record}
+    (hle : Log.ofList (a.topic T l) ≤ Log.ofList (a.topic T' l'))
+    {n : Nat} {k : KLine} (hk : (a.topic T l)[n]? = some k) :
+    LastWord (Log.ofList (feedOf l')) (barOf k) ∧
+      ∀ b, LastWord (Log.ofList (feedOf l')) b → (b.kline 0).Keeps → b.date < k.date →
+        LastWord (Log.ofList (feedOf l)) b :=
+  ⟨(h.clean l').front_grows_last hle hk,
+    fun _ hb hkeeps hd => (h.clean l).front_grows_before (h.clean l') hle hk hb hkeeps hd⟩
 
 /-- Acquisition: its online part and its offline part. -/
 structure Acquisition where
@@ -2297,5 +2406,27 @@ structure Acquisition.Spec (p d : Nat) (a : Acquisition) : Prop where
 /-- Some acquisition meets its spec, the period above 0. -/
 theorem Acquisition.exists_spec {p d : Nat} (hp : 0 < p) : ∃ a : Acquisition, a.Spec p d :=
   ⟨⟨Online.settling p d, Offline.construction⟩, Online.settling_spec hp, Offline.construction_spec⟩
+
+/-- The two parts of an acquisition that meets its spec agree on a raw topic on time, the period above
+0: the semi-clean topic is the clean data the offline part makes of the raw topic's records. -/
+theorem Acquisition.Spec.semiClean_eq_clean {p d : Nat} (hp : 0 < p) {a : Acquisition}
+    (h : a.Spec p d) {l : List Record} (hl : OnTime p d l) :
+    a.online.semiClean (a.online.raw (Log.ofList l)) = Log.ofList (a.offline.clean l) := by
+  have hs := h.online.semiClean (Log.ofList l)
+  rw [h.online.raw] at hs ⊢
+  exact (hs.clean hp hl).unique (h.offline.clean l)
+
+/-- On any raw topic, the two parts of an acquisition that meets its spec agree on a window settled
+and not said again, once begun, after a watermark due for it: the semi-clean topic holds a bar of it
+exactly when the clean data the offline part makes of the raw topic's records does. -/
+theorem Acquisition.Spec.bar_iff {p d : Nat} {a : Acquisition} (h : a.Spec p d) {l : List Record}
+    {b : Bar} (hset : ∃ t, Record.mark t ∈ l ∧ due p d b ≤ t)
+    (hno : ∀ (i j t : Nat) (st : Statement), i < j → l[i]? = some (Record.mark t) → due p d b ≤ t →
+      l[j]? = some (Record.said st) → st.begun = true → st.bar.date ≠ b.date) :
+    (∃ n k, (a.online.semiClean (a.online.raw (Log.ofList l))).get n = some k ∧ barOf k = b) ↔
+      (∃ n k, (Log.ofList (a.offline.clean l)).get n = some k ∧ barOf k = b) := by
+  have hs := h.online.semiClean (Log.ofList l)
+  rw [h.online.raw] at hs ⊢
+  exact hs.bar_iff (h.offline.clean l) hset hno
 
 end CleanStream

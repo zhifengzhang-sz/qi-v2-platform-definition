@@ -575,7 +575,8 @@
    "∀ (l : List CleanStream.Record), CleanStream.CleanOf (Kahn.Log.ofList (CleanStream.feedOf l)) (Kahn.Log.ofList (a.clean l))",
    "structure": "CleanStream.Offline.Spec",
    "name": "CleanStream.Offline.Spec.clean",
-   "doc": "the clean store holds the clean data of the snapshot's statements"},
+   "doc":
+   "what it makes of a snapshot is the clean data of the snapshot's statements"},
   {"uses":
    ["Market.KLine.close",
     "Market.KLine.date",
@@ -587,7 +588,8 @@
    "type": "List CleanStream.Record → List Market.KLine",
    "structure": "CleanStream.Offline",
    "name": "CleanStream.Offline.clean",
-   "doc": "the clean store's k-lines, of a snapshot of the raw record"},
+   "doc":
+   "the clean data of a snapshot of the raw record, one series of k-lines"},
   {"uses":
    ["CleanStream.Bar.date",
     "CleanStream.Statement.bar",
