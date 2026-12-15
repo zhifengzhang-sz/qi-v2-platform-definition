@@ -29,9 +29,8 @@ Its files: `lean/Warehousing.lean`, `lean/Wiring.lean`, `lean/Workspace.lean`, `
 
 ## Open for the owner
 
-- `main` is ahead of `origin` by this session's last commit: the push fails here for the SSH key's passphrase. `git push origin main` from the owner's shell.
-- `flake.lock` is changed in the work tree, its `nixpkgs` and `qi-v2` moved, by no session's commit: committed after its own check, or reverted, is the owner's.
-- `make locks-check` (2026-12-12): `qi-v2` current at 1.1.0, the kit at 0.7.0. `nixpkgs` is reported outdated (nixos-26.05 has moved past `ac588ef1c9`, to `1a67909724`); it comes through `qi-v2`, so it moves once `qi-v2-nix` updates its own lock and releases, and then by `nix flake update qi-v2` here.
+- `main` is ahead of `origin` by this session's last commits: the push fails here for the SSH key's passphrase. `git push origin main` from the owner's shell.
+- `flake.lock` takes `qi-v2` 1.2.0, with its `nixpkgs` (`updated to qi-v2-1.2.0`). The kit's lock was not asked again since 2026-12-12 (0.7.0): `make locks-check` at the next session's start.
 - The kit's shared rules still ask every project for a `docs/decisions.md`; this project keeps none. Changing the shared rule is the kit's.
 - Whether the vendor sends a per-minute bar before its minute ends: only watching its stream settles it, which needs the owner's subscription.
 - This project's release: by its tag (`README.md`) or by a release branch, `release/qi-v2-platform-definition`, as the kit's shared rule has it; `origin` has no such branch.
