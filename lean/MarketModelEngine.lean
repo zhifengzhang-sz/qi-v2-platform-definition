@@ -10,8 +10,8 @@ import Acquisition
 Optional. It reads acquisition's semi-clean topic, a series of market's `KLine`, and its clean
 topic, k-lines and the marks of its lines (`Acquisition.Published`), each series with its own
 places, and publishes one topic of its own, of its results (`Result`), each one of chanlun's records
-(`lean/Contract/Chanlun.lean`). Its spec is to be stated of the current k-line series it merges from
-the two (`docs/designs/spec.md`, The market model engine); the merge is not defined here. It is a
+(`lean/Contract/Chanlun.lean`). It has no spec in the Lean; the design's, stated of the current
+k-line series it merges from the two, is in `docs/designs/spec.md`. It is a
 worker, which gives its results, and a publisher, which writes them to its topic. The worker reads
 the two topics' logs side by side, as a pair, and the publisher writes one log. How the worker
 computes its results is the implementation's.
@@ -21,8 +21,8 @@ noncomputable section
 
 open Kahn
 
-/-- A result of the engine, of which its topic's values are: one of chanlun's six records, which one said
-by its case. It is the platform's message, made of the chanlun contract's records, not the
+/-- A result of the engine, a message of its topic: one of chanlun's six records, which one said by
+its case. It is the platform's message, made of the chanlun contract's records, not the
 contract's. -/
 inductive MarketModelEngine.Result where
   /-- 包含's merged bar -/
@@ -38,7 +38,8 @@ inductive MarketModelEngine.Result where
   /-- a 中枢 -/
   | consolidation (r : Chanlun.Consolidation)
 
-/-- A result keeps its rules: its record keeps chanlun's contract. -/
+/-- A result keeps its rules: its record keeps chanlun's contract. For the engine's spec, which is
+not yet in the Lean (`docs/designs/spec.md`). -/
 def MarketModelEngine.Result.Keeps : MarketModelEngine.Result → Prop
   | .mergedBar r => r.Keeps
   | .fractal r => r.Keeps

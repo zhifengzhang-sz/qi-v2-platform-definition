@@ -13,15 +13,12 @@ import Workspace
 
 The components as one working space, of one series, wired by the topics:
 
-* acquisition, one in a working space, reads the vendor's records and a version of the clean topic,
+* acquisition, one in a working space, reads its records and a version of the clean topic,
   which its offline part gives from outside the network, and writes its three topics, one of each
   kind: raw, semi-clean, clean (`Acquisition.run`);
-* warehousing reads the raw topic and pushes it into the database: its table holds what the consumer
-  pushes for it, each record with its place, in no order (`table_rows`), so that a snapshot is read
-  back from the table, a beginning of what was pushed (`raw_snapshot`), and, of a warehousing that
-  meets its spec, of the raw topic (`raw_snapshot_topic`). It pushes no other topic: in the design
-  the clean data is made offline, in the database, and the clean topic is fed from there, which is
-  not modelled here; the semi-clean topic is a function of the raw topic;
+* warehousing reads the raw topic and pushes it into the database, each record with its place. It
+  pushes no other topic. In the design the offline part reads a snapshot of the raw record from the
+  table and keeps the clean data in a clean store: neither is modelled here;
 * the market model engine, when the working space has one, reads the semi-clean topic and the clean
   topic and writes its own topic, its series' chanlun results;
 * visualization reads the semi-clean topic, the clean topic and the engine's, and gives one log for
@@ -31,29 +28,12 @@ Each topic is named by the naming (`Naming`) from the series' signature and the 
 two topics of the working space have one name (`names_distinct`, a theorem). The raw topic carries
 acquisition's records (`CleanStream.Record`), the vendor's statements and watermarks; the semi-clean
 topic carries market's `KLine`, the clean topic k-lines and the marks of its lines
-(`Acquisition.Published`), and the engine's topic its results
-(`MarketModelEngine.Result`), each one of chanlun's records. What warehousing pushes for the raw
-topic is a log of its records, and each of visualization's logs is of the type of its topic's
-messages.
-
-Of an acquisition that meets its spec, the raw topic is the vendor's records (`raw_topic_spec`), the
-semi-clean topic, the period above 0, what the settling process gives of them
-(`semiClean_topic_spec`), and given the version of the clean topic its offline part makes, after one
-of its publications, the publications agreeing, the clean topic is that version, its k-lines the
-clean data of the publication's snapshot's statements on the windows before its line, and its line
-that publication's (`clean_topic_version`). That the clean input log is a version the offline part
-makes, of snapshots read from the raw topic's table, is a modelling choice, not a theorem: the
-network does not give it. Given it as hypotheses, the publications agreeing, with warehousing's and
-acquisition's specs, the publication's snapshot is a beginning of the vendor's records, and the
-clean topic holds its clean data before the line (`clean_topic_of_table`).
+(`Acquisition.Published`), and the engine's topic its results (`MarketModelEngine.Result`), each one
+of chanlun's records.
 
 What leaves the system: warehousing's push and visualization's logs. The engine may be missing: a
-working space without it has acquisition, warehousing and visualization alone, and then
-visualization's logs are given from acquisition's topics alone (`chart_without_engine`).
-
-Several working spaces side by side are each one a wiring makes, of one naming, no two of one
-signature (`Workspaces`): so no two topics of any of them have one name (`Workspaces.topics_distinct`,
-a theorem).
+working space without it has acquisition, warehousing and visualization alone. Several working spaces
+side by side are each one a wiring makes, of one naming, no two of one signature (`Workspaces`).
 -/
 
 noncomputable section
@@ -62,10 +42,10 @@ open Kahn
 
 namespace Wiring
 
-/-- The input logs: the vendor's records, and a version of the clean topic, which acquisition's
+/-- The input logs: acquisition's records, and a version of the clean topic, which acquisition's
 offline part gives from outside the network. -/
 inductive Input where
-  /-- the vendor's records, statements and watermarks -/
+  /-- acquisition's records: the vendor's statements as read, and watermarks -/
   | vendor
   /-- a version of the clean topic -/
   | clean
@@ -297,157 +277,11 @@ def workspace : Workspace where
     Process.pair (nothing id) (S.visualizationOut ⊚ S.visualization.chart ⊚ S.visualizationIn)
   marketModelEngine := Process.pair (engineRun S.engine ⊚ S.acqPart) (nothing id)
 
-/-- Acquisition's topics hold what acquisition writes from the inputs alone. -/
-theorem acquisition_topics (i : Inputs) :
-    S.workspace.topics i .acquisition = S.acquisitions i :=
-  S.workspace.acquisition_topics i
-
-/-- The raw topic holds what acquisition's online part writes of the vendor's records. -/
-theorem raw_topic (i : Inputs) :
-    S.workspace.topics i .acquisition .raw = S.acquisition.online.raw (i .vendor) := by
-  rw [S.acquisition_topics i]
-  rfl
-
-/-- The semi-clean topic holds what the online part gives of its raw topic. -/
-theorem semiClean_topic (i : Inputs) :
-    S.workspace.topics i .acquisition .semiClean =
-      S.acquisition.online.semiClean (S.acquisition.online.raw (i .vendor)) := by
-  rw [S.acquisition_topics i]
-  rfl
-
-/-- The clean topic holds the version given, passed on. -/
-theorem clean_topic (i : Inputs) : S.workspace.topics i .acquisition .clean = i .clean := by
-  rw [S.acquisition_topics i]
-  rfl
-
-/-- Of an acquisition that meets its spec, the raw topic is the vendor's records. -/
-theorem raw_topic_spec {p d : Nat} (h : S.acquisition.Spec p d) (i : Inputs) :
-    S.workspace.topics i .acquisition .raw = i .vendor := by
-  rw [S.raw_topic i]
-  exact h.online.raw _
-
-/-- Of an acquisition that meets its spec, the period above 0, the semi-clean topic is what the
-settling process gives of the vendor's records. -/
-theorem semiClean_topic_spec {p d : Nat} (hp : 0 < p) (h : S.acquisition.Spec p d) (i : Inputs) :
-    S.workspace.topics i .acquisition .semiClean = CleanStream.settleP p d (i .vendor) := by
-  rw [S.acquisition_topics i]
-  exact h.run_semiClean hp _ _
-
-/-- Of an acquisition that meets its spec, given the version of the clean topic its offline part makes
-of publications that agree, after one of them: the clean topic is that version, its k-lines the clean
-data of that publication's snapshot's statements on the windows before its line, and its line that
-publication's. -/
-theorem clean_topic_version {p d : Nat} (h : S.acquisition.Spec p d) (i : Inputs)
-    {s : Acquisition.Offline.Schedule} (hs : s.Agrees) {n : Nat}
-    (hc : i .clean = Log.ofList (S.acquisition.offline.published s (n + 1))) :
-    ∃ c, S.workspace.topics i .acquisition .clean = Log.ofList c ∧
-      CleanStream.CleanOf (Log.ofList (CleanStream.before (s.line n)
-        (CleanStream.feedOf (s.snapshot n)))) (Log.ofList (Acquisition.klinesOf c)) ∧
-      Acquisition.lineOf c = s.line n := by
-  rw [S.clean_topic i, hc]
-  exact h.run_clean (i .vendor) hs n
-
-/-- The engine's topic holds what the engine writes from acquisition's topics: nothing without the
-engine, and with it what its publisher writes of the results its worker gives from the semi-clean
-topic and the clean topic. -/
-theorem engine_topics (i : Inputs) :
-    S.workspace.topics i .marketModelEngine = engineRun S.engine (S.acquisitions i) := by
-  rw [← S.workspace.topics_eq i .marketModelEngine]
-  show engineRun S.engine (S.workspace.topics i .acquisition) = _
-  rw [S.acquisition_topics i]
-
-/-- Warehousing pushes, for the raw topic, the consumer of its schema on it. -/
-theorem warehousing_pushes (i : Inputs) :
-    (S.workspace.system i).2 .warehousing () =
-      S.warehousing.consumer CleanStream.Record (S.acquisitions i .raw) := by
-  show S.warehousing.consumer _ (S.workspace.topics i .acquisition .raw) = _
-  rw [S.acquisition_topics i]
-  rfl
-
-/-- The raw topic's table holds exactly the records the consumer pushes for the raw topic, each at its
-place, in no order. -/
-theorem table_rows (i : Inputs) (n : Nat) (m : CleanStream.Record) :
-    (S.workspace.tableRows S.table i).has ⟨⟨(), rfl⟩, n, m⟩ ↔
-      (S.warehousing.consumer CleanStream.Record (S.acquisitions i .raw)).get n = some m := by
-  rw [← S.warehousing_pushes i]
-  exact Iff.rfl
-
-/-- A snapshot of the raw record read from the raw topic's table, each record at its place, is a
-beginning of what the consumer pushes for the raw topic. -/
-theorem raw_snapshot (i : Inputs) (l : List CleanStream.Record)
-    (hl : ∀ n m, l[n]? = some m → (S.workspace.tableRows S.table i).has ⟨⟨(), rfl⟩, n, m⟩) :
-    Log.ofList l ≤ S.warehousing.consumer CleanStream.Record (S.acquisitions i .raw) :=
-  fun n m hm => (S.table_rows i n m).mp (hl n m hm)
-
-/-- Of a warehousing that meets its spec, a snapshot read from the raw topic's table, each record at
-its place, is a beginning of the raw topic. -/
-theorem raw_snapshot_topic (hw : S.warehousing.Spec) (i : Inputs) (l : List CleanStream.Record)
-    (hl : ∀ n m, l[n]? = some m → (S.workspace.tableRows S.table i).has ⟨⟨(), rfl⟩, n, m⟩) :
-    Log.ofList l ≤ S.workspace.topics i .acquisition .raw := by
-  have h := S.raw_snapshot i l hl
-  rw [hw.consumer] at h
-  rw [S.acquisition_topics i]
-  exact h
-
-/-- Of a warehousing and an acquisition that meet their specs, a snapshot read from the raw topic's
-table, each record at its place, is a beginning of the vendor's records. -/
-theorem raw_snapshot_spec {p d : Nat} (hw : S.warehousing.Spec) (ha : S.acquisition.Spec p d)
-    (i : Inputs) (l : List CleanStream.Record)
-    (hl : ∀ n m, l[n]? = some m → (S.workspace.tableRows S.table i).has ⟨⟨(), rfl⟩, n, m⟩) :
-    Log.ofList l ≤ i .vendor := by
-  rw [← S.raw_topic_spec ha i]
-  exact S.raw_snapshot_topic hw i l hl
-
-/-- Of a warehousing and an acquisition that meet their specs, given the version of the clean topic the
-offline part makes of publications that agree, after one of them, whose snapshot is read from the raw
-topic's table, each record at its place: the snapshot is a beginning of the vendor's records, and the
-clean topic is that version, its k-lines the clean data of the snapshot's statements on the windows
-before the publication's line, and its line that publication's. -/
-theorem clean_topic_of_table {p d : Nat} (hw : S.warehousing.Spec) (ha : S.acquisition.Spec p d)
-    (i : Inputs) {s : Acquisition.Offline.Schedule} (hs : s.Agrees) {n : Nat}
-    (hl : ∀ m r, (s.snapshot n)[m]? = some r →
-      (S.workspace.tableRows S.table i).has ⟨⟨(), rfl⟩, m, r⟩)
-    (hc : i .clean = Log.ofList (S.acquisition.offline.published s (n + 1))) :
-    Log.ofList (s.snapshot n) ≤ i .vendor ∧
-      ∃ c, S.workspace.topics i .acquisition .clean = Log.ofList c ∧
-        CleanStream.CleanOf (Log.ofList (CleanStream.before (s.line n)
-          (CleanStream.feedOf (s.snapshot n)))) (Log.ofList (Acquisition.klinesOf c)) ∧
-        Acquisition.lineOf c = s.line n :=
-  ⟨S.raw_snapshot_spec hw ha i _ hl, S.clean_topic_version ha i hs hc⟩
-
-/-- Visualization's logs are what it gives from the semi-clean topic, the clean topic and the
-engine's. -/
-theorem visualization_chart (i : Inputs) :
-    (S.workspace.system i).2 .visualization =
-      S.visualizationOut (S.visualization.chart
-        (S.acquisitions i .semiClean, S.acquisitions i .clean,
-          engineRun S.engine (S.acquisitions i))) := by
-  show S.visualizationOut (S.visualization.chart
-      (S.workspace.topics i .acquisition .semiClean, S.workspace.topics i .acquisition .clean,
-        S.workspace.topics i .marketModelEngine)) = _
-  rw [S.acquisition_topics i, S.engine_topics i]
-
-/-- Without the engine, visualization's logs are given from acquisition's topics alone: they are the
-same whatever stands for the engine's topic, of which there is none. -/
-theorem chart_without_engine (h : S.engine = none) (i : Inputs)
-    (x : engineOut S.engine → Log MarketModelEngine.Result) :
-    (S.workspace.system i).2 .visualization =
-      S.visualizationOut (S.visualization.chart
-        (S.acquisitions i .semiClean, S.acquisitions i .clean, x)) := by
-  have empty : engineOut S.engine → False := by
-    rw [h]
-    exact fun t => nomatch t
-  rw [S.visualization_chart i]
-  congr 4
-  funext t
-  exact (empty t).elim
-
 end Wiring
 
 /-- Several working spaces side by side, each one a wiring makes, of the one naming `N`, one for each
-acquisition. Each topic has one writer and each table of the database one working space: no two
-topics of any of them have the same name (`Workspaces.topics_distinct`), and no table is written by
-two of them. -/
+acquisition: no two of them have one signature, and no table of the database is written by two of
+them. -/
 structure Workspaces (N : Naming) (ι : Type) where
   /-- the wirings, each making one working space -/
   space : ι → Wiring N
@@ -461,26 +295,11 @@ namespace Workspaces
 
 variable {N : Naming} {ι : Type} (S : Workspaces N ι)
 
-/-- No two topics, of one working space or of two, have the same name: the naming loses neither the
-signature nor the kind, and no two working spaces have one signature. -/
-theorem topics_distinct (i j : ι) (c c' : Workspace.Component) (t : (S.space i).Topic c)
-    (t' : (S.space j).Topic c') (h : ((S.space i).topic c t).name = ((S.space j).topic c' t').name) :
-    (⟨i, c, t⟩ : Σ i, Σ c, (S.space i).Topic c) = ⟨j, c', t'⟩ := by
-  rw [Wiring.topic_name, Wiring.topic_name] at h
-  obtain ⟨hs, hk⟩ := N.injective _ _ _ _ h
-  obtain rfl := S.signatures_distinct i j hs
-  rw [(S.space i).kindOf_inj c c' t t' hk]
-
 /-- The working spaces as one process: each one's system, on its own input logs. -/
 def system :
     Process (ι → Wiring.Inputs)
       (∀ i, (S.space i).workspace.Topics × (S.space i).workspace.Outputs) :=
   Process.pi fun i => (S.space i).workspace.system ⊚ Process.proj (κ := fun _ : ι => Wiring.Inputs) i
-
-/-- What each working space gives depends on its own input logs alone. -/
-theorem system_apply (x : ι → Wiring.Inputs) (i : ι) :
-    S.system x i = (S.space i).workspace.system (x i) :=
-  rfl
 
 end Workspaces
 

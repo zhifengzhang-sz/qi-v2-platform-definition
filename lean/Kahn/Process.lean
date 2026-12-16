@@ -7,8 +7,7 @@ A process is a function from its input to its output that meets Kahn's condition
 
 * monotone: more input never takes back output it has given;
 * continuous: the output for a chain's limit is the limit of the outputs. On logs this says that
-  no output waits for the end of the input: what a process gives for an endless log is what it
-  gives, step by step, for the log's finite prefixes (`Process.eq_sup_take` in `Kahn.Log`).
+  no output waits for the end of the input.
 -/
 
 universe u v w x
@@ -29,10 +28,6 @@ variable {α : Type u} {β : Type v} {γ : Type w} [Domain α] [Domain β] [Doma
 
 instance : CoeFun (Process α β) (fun _ => α → β) := ⟨Process.fn⟩
 
-/-- Continuity as an equation. -/
-theorem map_sup (f : Process α β) (c : Chain α) : f (sup c) = sup (c.map f f.mono) :=
-  Poset.antisymm (f.cont c) (sup_le _ _ fun n => f.mono (le_sup c n))
-
 /-- The process that passes its input on. -/
 def id : Process α α where
   fn x := x
@@ -49,12 +44,6 @@ def comp (g : Process β γ) (f : Process α β) : Process α γ where
         sup_le _ _ fun n => le_sup (c.map (fun x => g (f x)) fun h => g.mono (f.mono h)) n
 
 @[inherit_doc] infixr:90 " ⊚ " => Process.comp
-
-/-- The process that gives `b` whatever it reads. -/
-def const (b : β) : Process α β where
-  fn _ := b
-  mono _ := Poset.refl b
-  cont c := le_sup (c.map (fun _ => b) fun _ => Poset.refl b) 0
 
 /-- The first of two channels. -/
 def fst : Process (α × β) α where
@@ -73,11 +62,6 @@ def pair (f : Process α β) (g : Process α γ) : Process α (β × γ) where
   fn x := (f x, g x)
   mono h := ⟨f.mono h, g.mono h⟩
   cont c := ⟨f.cont c, g.cont c⟩
-
-/-- Side by side: `f` on the first channel, `g` on the second. -/
-def prod {δ : Type x} [Domain δ] (f : Process α β) (g : Process γ δ) :
-    Process (α × γ) (β × δ) :=
-  pair (f ⊚ fst) (g ⊚ snd)
 
 variable {ι : Type w} {κ : ι → Type v} [∀ i, Domain (κ i)]
 

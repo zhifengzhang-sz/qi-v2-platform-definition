@@ -4,7 +4,7 @@ How an implementation of chanlun's contract is made from its definition, and how
 
 ## What it implements
 
-- In `lean/Contract/Chanlun.lean`: the records `Chanlun.MergedBar`, `Chanlun.Fractal`, `Chanlun.Line`, `Chanlun.Segment`, `Chanlun.Move` and `Chanlun.Consolidation`; their rules, `Chanlun.MergedBar.rules` and the others; `Chanlun.Rule` and `Chanlun.broken`; `Chanlun.MergedBar.Keeps` and the others, with `Chanlun.MergedBar.keeps_iff` and the others; `Chanlun.MergedBar.startNotAfterEnd`.
+- In `lean/Contract/Chanlun.lean`: the records `Chanlun.MergedBar`, `Chanlun.Fractal`, `Chanlun.Line`, `Chanlun.Segment`, `Chanlun.Move` and `Chanlun.Consolidation`; their rules, `Chanlun.MergedBar.rules` and the others; `Chanlun.Rule` and `Chanlun.broken`; `Chanlun.MergedBar.Keeps` and the others, with `Chanlun.MergedBar.keeps_iff` and the others.
 - In the export (`export/parts.json`), which holds structures' fields alone: the records' fields (`Chanlun.MergedBar.mIndex`, …, `Chanlun.Consolidation.dd`), `Chanlun.Rule`'s, and the `Keeps`' (`Chanlun.MergedBar.Keeps.finite`, …). The rules, `broken` and the theorems are no entries.
 - Not the engine's result message, `MarketModelEngine.Result` (`lean/MarketModelEngine.lean`), which is the platform's, not the contract's.
 

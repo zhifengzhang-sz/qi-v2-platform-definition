@@ -46,10 +46,6 @@ def map [LE α] [LE β] (c : Chain α) (f : α → β) (hf : ∀ {x y : α}, x �
     Chain β :=
   ⟨fun n => f (c n), fun n => hf (c.step n)⟩
 
-/-- The chain that stays at `a`. -/
-def const [Poset α] (a : α) : Chain α :=
-  ⟨fun _ => a, fun _ => Poset.refl a⟩
-
 end Chain
 
 /-- A domain: a partial order with a least element `bot` in which every chain has a least
@@ -60,18 +56,6 @@ class Domain (α : Type u) extends Poset α where
   sup : Chain α → α
   le_sup : ∀ (c : Chain α) (n : Nat), c n ≤ sup c
   sup_le : ∀ (c : Chain α) (x : α), (∀ n, c n ≤ x) → sup c ≤ x
-
-namespace Domain
-
-variable {α : Type u} [Domain α]
-
-theorem sup_const (a : α) : sup (Chain.const a) = a :=
-  Poset.antisymm (sup_le _ _ fun _ => Poset.refl a) (le_sup (Chain.const a) 0)
-
-theorem sup_mono {c d : Chain α} (h : ∀ n, c n ≤ d n) : sup c ≤ sup d :=
-  sup_le _ _ fun n => Poset.trans (h n) (le_sup d n)
-
-end Domain
 
 /-! ## Pairs: two channels side by side, each ordered on its own. -/
 

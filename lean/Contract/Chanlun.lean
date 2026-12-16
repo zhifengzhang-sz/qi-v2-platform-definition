@@ -203,12 +203,6 @@ theorem MergedBar.keeps_iff (m : MergedBar) : broken MergedBar.rules m = [] ↔ 
               | tail _ hr =>
                 cases hr
 
-/-- Why no rule says a merged bar's first K-line is not after its last: its index is one of its extremes, which are
-from its first to its last. -/
-theorem MergedBar.startNotAfterEnd (m : MergedBar) (h : m.indexInExtremes) (w : m.extremesWithin) :
-    m.start ≤ m.«end» :=
-  Nat.le_trans (w m.index h).1 (w m.index h).2
-
 /-- A 分型 has no rule. -/
 def Fractal.rules : List (Rule Fractal) := []
 

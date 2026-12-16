@@ -65,15 +65,6 @@ def solve (F : Process (ι × σ) σ) : Process ι σ where
       rw [solveFn_eq]
       exact le_sup (c.map (solveFn F) (solveFn_mono F)) n
 
-/-- The solution solves the equations. -/
-theorem solve_eq (F : Process (ι × σ) σ) (i : ι) : F (i, solve F i) = solve F i :=
-  solveFn_eq F i
-
-/-- It is the least solution: every other solution is above it. -/
-theorem solve_least (F : Process (ι × σ) σ) (i : ι) {s : σ} (h : F (i, s) ≤ s) :
-    solve F i ≤ s :=
-  fix_least (F.curry i) h
-
 /-- A Kahn network with inputs `ι`, wires `σ` and outputs `τ`. `wires` gives what every wire
 carries, from the inputs and all the wires; `out` reads the outputs off them. -/
 structure Network (ι : Type u) (σ : Type v) (τ : Type w) [Domain ι] [Domain σ] [Domain τ] where

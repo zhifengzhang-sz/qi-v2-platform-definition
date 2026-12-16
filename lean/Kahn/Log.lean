@@ -102,86 +102,10 @@ noncomputable instance : Domain (Log α) where
     obtain ⟨i, hi⟩ := (supGet_eq_some c n a).mp ha
     exact h i n a hi
 
+/-- The limit of a growing log holds a message at a place once some stage holds it there. -/
 theorem get_sup (c : Chain (Log α)) (n : Nat) (a : α) :
     (sup c).get n = some a ↔ ∃ i, (c i).get n = some a :=
   supGet_eq_some c n a
-
-/-! ## Finite prefixes -/
-
-/-- The first `k` messages of `s`. -/
-def take (k : Nat) (s : Log α) : Log α where
-  get n := if n < k then s.get n else none
-  closed n h := by
-    by_cases h1 : n + 1 < k
-    · have h2 : n < k := by omega
-      simp only [h2, ↓reduceIte] at h
-      simp only [h1, ↓reduceIte]
-      exact s.closed n h
-    · simp only [h1, ↓reduceIte]
-
-theorem take_le (k : Nat) (s : Log α) : take k s ≤ s := by
-  intro n a h
-  simp only [take] at h
-  split at h
-  · exact h
-  · cases h
-
-theorem take_step (k : Nat) (s : Log α) : take k s ≤ take (k + 1) s := by
-  intro n a h
-  simp only [take] at h ⊢
-  split at h
-  · simp only [show n < k + 1 by omega, ↓reduceIte]; exact h
-  · cases h
-
-/-- The finite prefixes of `s`, longer and longer. -/
-def prefixes (s : Log α) : Chain (Log α) :=
-  ⟨fun k => take k s, fun k => take_step k s⟩
-
-/-- Every log is the limit of its finite prefixes. -/
-theorem sup_prefixes (s : Log α) : sup (prefixes s) = s := by
-  apply Poset.antisymm
-  · exact sup_le _ _ fun k => take_le k s
-  · intro n a h
-    apply le_sup (prefixes s) (n + 1) n a
-    show (if n < n + 1 then s.get n else none) = some a
-    simp only [show n < n + 1 by omega, ↓reduceIte]
-    exact h
-
-/-! ## Message by message -/
-
-/-- `f` applied to every message. -/
-def map (f : α → β) (s : Log α) : Log β where
-  get n := (s.get n).map f
-  closed n h := by
-    cases hs : s.get n with
-    | none => rw [s.closed n hs]; rfl
-    | some a => rw [hs] at h; cases h
-
-theorem map_get_some {f : α → β} {s : Log α} {n : Nat} {b : β} (h : (map f s).get n = some b) :
-    ∃ a, s.get n = some a ∧ f a = b := by
-  simp only [map] at h
-  cases hs : s.get n with
-  | none => rw [hs] at h; cases h
-  | some a => rw [hs] at h; exact ⟨a, rfl, Option.some.inj h⟩
-
-theorem map_mono (f : α → β) {s t : Log α} (h : s ≤ t) : map f s ≤ map f t := by
-  intro n b hb
-  obtain ⟨a, ha, rfl⟩ := map_get_some hb
-  show (t.get n).map f = some (f a)
-  rw [h n a ha]
-  rfl
-
-/-- The process that applies `f` to every message. -/
-def mapP (f : α → β) : Process (Log α) (Log β) where
-  fn := map f
-  mono := map_mono f
-  cont c n b hb := by
-    obtain ⟨a, ha, rfl⟩ := map_get_some hb
-    obtain ⟨i, hi⟩ := (get_sup c n a).mp ha
-    apply le_sup (c.map (map f) (map_mono f)) i n (f a)
-    show ((c i).get n).map f = some (f a)
-    rw [hi]
-    rfl
 
 /-! ## Finite logs -/
 
@@ -203,30 +127,6 @@ theorem ofList_le_append (l l' : List α) : ofList l ≤ ofList (l ++ l') := by
     rw [List.getElem?_eq_none_iff.mpr hn] at h'
     cases h'
 
-/-- Two finite logs are one only if their lists are. -/
-theorem ofList_inj {l l' : List α} (h : ofList l = ofList l') : l = l' :=
-  List.ext_getElem? fun n => congrArg (fun s => s.get n) h
-
 end Log
-
-/-- No view that replaces a message already given is a process of the log. Compaction is one: for two
-messages `r₁`, `r₂` it takes for one (of one key, in Kafka) it leaves `r₁` from the log `r₁`, and only `r₂` from the log
-`r₁ r₂`. Retention is another: dropping the oldest message moves what is at position 0. The theorem:
-no process gives `r₁` at position 0 for `r₁` and `r₂` at position 0 for `r₁ r₂`. That is why a topic
-is its whole log, and what compaction or retention leave is a view of it. -/
-theorem compaction_not_process {R : Type u} {r₁ r₂ : R} (h : r₁ ≠ r₂) (g : Process (Log R) (Log R))
-    (h₁ : (g (Log.ofList [r₁])).get 0 = some r₁)
-    (h₂ : (g (Log.ofList [r₁, r₂])).get 0 = some r₂) : False := by
-  have hle : Log.ofList [r₁] ≤ Log.ofList [r₁, r₂] := Log.ofList_le_append [r₁] [r₂]
-  have := g.mono hle 0 r₁ h₁
-  rw [h₂] at this
-  exact h (Option.some.inj this).symm
-
-/-- What a process gives for a log is the limit of what it gives for the log's finite prefixes:
-no output waits for the end of the input. -/
-theorem Process.eq_sup_take {α : Type u} {β : Type v} [Domain β] (f : Process (Log α) β)
-    (s : Log α) : f s = sup ((Log.prefixes s).map f f.mono) := by
-  conv => lhs; rw [← Log.sup_prefixes s]
-  exact f.map_sup (Log.prefixes s)
 
 end Kahn

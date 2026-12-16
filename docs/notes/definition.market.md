@@ -24,7 +24,7 @@ Four of its pieces compute something: `broken` gives a list of names, `OngoingKL
 
 ## The running example
 
-The first two rows are bars of the sample feed (`lean/CleanStream.lean`): `b₀` and `bBroken`, each as a k-line. The date `t₀` is 2026-09-10 09:30 Eastern.
+The first row is the bar `b₀` of `lean/CleanStream.lean`, as a k-line. The date `t₀` is 2026-09-10 09:30 Eastern.
 
 | # | index | date | open | high | low | close | volume | `broken KLine.rules` |
 |---|---|---|---|---|---|---|---|---|
@@ -35,11 +35,11 @@ The first two rows are bars of the sample feed (`lean/CleanStream.lean`): `b₀`
 | k5 | 4 | 09:37 | NaN | 100.90 | 100.50 | 100.80 | 6000 | `finite`, `range` |
 | k6 | 5 | 1970-01-21 | 100.60 | 100.90 | 100.50 | 100.80 | 6000 | none |
 
-- k2's low is above its high, and it breaks `range`: proved, `CleanStream.sample_broken`.
+- k2's low is above its high, and it breaks `range`.
 - Every row was evaluated in Lean against this module: `broken` gives the names shown, by `#eval`, and by `decide` for k4, k5 and o2. That file is not kept.
 - k5: a comparison with NaN is false, so a NaN price breaks `range` as well as `finite`.
 - k4: +∞ is above every finite price, so it keeps `range`. Only `finite` catches it.
-- k6: its date is `t₀` divided by 1000. A value divided as if it were seconds decodes to 1970 (`docs/designs/research/stream.md`, feature 9). No rule reads the date, so it keeps them all. What such a date does to the semi-clean series: `docs/notes/definition.semi-clean.md`, point 8.
+- k6: its date is `t₀` divided by 1000. A value divided as if it were seconds decodes to 1970 (`docs/designs/research/stream.md`, feature 9). No rule reads the date, so it keeps them all.
 
 Two ongoing k-lines, with k1's seven fields:
 
@@ -118,7 +118,7 @@ def OngoingKLine.rules : List (Rule OngoingKLine) :=
 ## Where it is used
 
 - `lean/CleanStream.lean`: the vendor's `Bar` is a k-line without its `index` (`barOf`, `Bar.kline`); axiom S, a well-formed k-line stream (`Valid`), asks each k-line to keep market's rules; the clean data and the semi-clean series hold, of each window, a bar that keeps them.
-- `lean/Acquisition.lean`, `lean/Wiring.lean`, `lean/Visualization.lean`, `lean/MarketModelEngine.lean`: each topic of acquisition's carries `KLine`. These still hold the design before acquisition's (`docs/opening.md`).
+- `lean/Acquisition.lean`: the semi-clean topic carries `KLine`, the clean topic `KLine` and the marks of its lines (`Acquisition.Published`), the raw topic acquisition's records (`CleanStream.Record`).
 - `lean/Contract/Chanlun.lean`: a position is a k-line's place in its series, market's `KLine.index`.
 - `OngoingKLine` is carried by no topic (`docs/designs/spec.md`, The data).
 
@@ -130,7 +130,7 @@ def OngoingKLine.rules : List (Rule OngoingKLine) :=
 
 ## Points for discussion
 
-Each point gives what the definition does, the evidence, the reading, and what it leaves for the next task. The next task is acquisition's spec on the semi-clean series (`docs/opening.md`). A feature number is one of `docs/designs/research/stream.md`, Part 2.
+Each point gives what the definition does, the evidence, the reading, and what is left. A feature number is one of `docs/designs/research/stream.md`, Part 2.
 
 ### 1. The rules are of one record; the series' rules are elsewhere
 
@@ -141,26 +141,22 @@ Each point gives what the definition does, the evidence, the reading, and what i
 
 ### 2. What the topics' records are
 
-- **What the definition does.** `KLine` carries an `index`, its place in its series. The rules do not read it, so the same bar at two places is two k-lines.
-- **Two designs, not yet one.** In `docs/designs/spec.md` and `lean/Acquisition.lean`, which hold the design before acquisition's, each of acquisition's topics carries `KLine`. In `lean/CleanStream.lean` the raw topic holds `Record`s: a statement, which is a bar without an `index` and the time it was read, or a watermark. Neither is a record of market's contract, while `docs/designs/spec.md` (What it guarantees) has every message of a working space a contract's record or made of them. The refused bars' topic exists only as a name in the next task.
-- **The question.** Are a correction and a refused bar k-lines, or bars?
-  - As k-lines, each carries an `index`, and that place could only be its place in its own topic, not the bar's place in the semi-clean series. A refused one breaks the rules, so its topic would carry records that do not keep the contract. The wire would not stop them: a message carries its shape alone (`docs/designs/spec.md`, What the definition holds of a contract).
-  - As bars, market's contract has no record for them: `Bar` is `CleanStream`'s.
-- **For the next task.** What each topic's records are, and whether each is a contract's record.
+- **What the definition does.** `KLine` carries an `index`, its place in its series. The rules do not read it, so the same bar at two places is two k-lines. The semi-clean topic carries `KLine`; the clean topic `KLine` and the marks of its lines; the raw topic `Record`s, each a statement, a bar without an `index` and the time it was read, or a watermark. Neither a `Record` nor a mark is a record of market's contract: they are acquisition's own (`docs/designs/spec.md`, What it guarantees).
+- **Left.** No topic carries the corrections or the refused bars: they are in the raw topic as statements.
 
 ### 3. An ongoing k-line's `index` before its window settles
 
 - **What the definition does.** `OngoingKLine.index` is "the place it will take in its series when complete".
 - **Why it cannot be promised.** On the semi-clean series, a window's place depends on the earlier windows still pending: each may still get its first word, or a new version that breaks market's rules. They settle no later than it does, as `due` rises with the date, but not before. With `p` of 1 minute and `d` of 15 minutes, about 16 windows are pending at once.
 - **"Still going on" has two readings.** The window has not ended, or it has not settled. Under the semi-clean series, a window between its end and its due watermark is the second, not the first. No rule ties `asOf` to the window's end: the record has no period.
-- **The designs disagree.** `docs/designs/spec.md` (The data) says no topic carries it and the chart shows none. `docs/designs/acquisition.md` (Route 2, The settled series) says the chart reads a window's versions before it settles. `spec.md` does not yet follow acquisition's design.
-- **For the next task.** What `OngoingKLine.index` holds before its window settles, and which reading of "still going on" the record has.
+- **Open in the design.** Whether the chart shows a window before it settles (`docs/designs/acquisition.md`, What is left).
+- **Left.** What `OngoingKLine.index` holds before its window settles, and which reading of "still going on" the record has.
 
 ### 4. Prices and the volume are `Float`
 
 - **What the definition does.** Each price and the volume is a `Float`, a double. `finite` is there because a double can be NaN or ±∞. The module's comment says a price or a volume needs no more than 6 decimal places, and more is not refused: a price with more is carried as it is.
-- **No law is at hand.** The core library states no law of `Float`'s order or of `isFinite`, which are defined through its model (`docs/designs/spec.md`, The working space). The kernel does evaluate the model: `CleanStream.sample_broken` is proved by `decide`. So a law, the transitivity of `≤` say, would have to be proved from the model, and none is.
-- **How a proof goes without one.** It takes a rule from a record the rule was given of, never from a law. In the proof that an engine meets its spec, the merged bar it gives for a k-line takes its low and its high from a pair of the k-line's prices that the k-line's `range` orders. A concrete k-line is shown to keep the rules by evaluation, `decide` (`docs/designs/spec.md`, The working space).
+- **No law is at hand.** The core library states no law of `Float`'s order or of `isFinite`, which are defined through its model. The kernel does evaluate the model: the proof of `CleanStream.no_process_raw` shows that `b₀`, as a k-line, keeps market's rules by `decide`. So a law, the transitivity of `≤` say, would have to be proved from the model, and none is.
+- **How a proof goes without one.** It takes a rule from a record the rule was given of, never from a law. A concrete k-line is shown to keep the rules by evaluation, `decide`.
 - **`low ≤ high`.** For doubles it follows from `range` alone: a `≤` that holds has no NaN on either side, and `≤` is transitive on the rest, infinities included. `finite` plays no part.
 - **A whole number of millionths instead.** A price as an integer count of millionths would have the laws of `Int`, and match the 6 places. What it costs:
   - A price with more than 6 places, carried as it is today, would have to be rounded or refused.
@@ -173,7 +169,7 @@ Each point gives what the definition does, the evidence, the reading, and what i
 - **The date.** The record has no period and no clock, so no rule of it can check a date: k6, a unit error, keeps every rule. A check of the date against its window is acquisition's. It knows the period from the signature, but the signature's period is a string (`Acquisition.Signature.period`), while `due` takes the period as a number of milliseconds.
 - **A price at or below 0.** A published cleaning procedure deletes zero prices, against "misrecording of prices (e.g. zero prices or misplaced decimal point)". The research lists a rule asking for a price above 0 as an option for the spec. It reads that rule as a series' rule, not market's, since it would refuse a series whose price can truly be 0 or below; that reading is the research's own inference, with no source (`docs/designs/research/acquisition.md`, 2.2, A bar's own rules). No source read shows whether a series the platform takes can have a price at or below 0.
 - **The volume.** The vendor gives the volume with fractional shares (feature 10), so a whole-number rule would refuse true bars.
-- **For the next task.** Tying the signature's period to the period `due` takes. Whether acquisition checks a date and a price at or below 0, and where.
+- **Left.** Tying the signature's period to the period `due` takes. Whether acquisition checks a date and a price at or below 0, and where.
 
 ### 6. The set of rules exists twice
 
