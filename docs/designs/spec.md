@@ -44,7 +44,7 @@ A field of type `Nat` holds a uint64. That no field of a record the platform wri
 | what warehousing pushes | the raw topic's records, each kept in its table with its place |
 | what visualization gives | for each topic it reads, a log of its messages |
 
-Market's `OngoingKLine` is carried by no topic: the semi-clean and the clean topics carry complete k-lines, so the engine works on no bar still going on. What `OngoingKLine.index` holds before its window settles is open (`docs/notes/definition.market.md`, point 3).
+Market's `OngoingKLine` is carried by no topic: the semi-clean and the clean topics carry `KLine`, each a window's last word as of its settling or its snapshot. A last word is a statement read once its window had begun, not necessarily once it had ended: that it is the complete bar rests on the vendor saying the window again after it ends, which the Lean does not require (`docs/designs/acquisition.md`, What is left, the per-minute bar). What `OngoingKLine.index` holds before its window settles is open (`docs/notes/definition.market.md`, point 3).
 
 The naming is one function of a signature and a kind to a topic's name, losing neither (`Wiring.Naming`). Each topic of a working space is named by it (`Wiring.acqTopic`, `Wiring.engineTopic`). Working spaces side by side share one naming, and no two have one signature (`Workspaces`).
 

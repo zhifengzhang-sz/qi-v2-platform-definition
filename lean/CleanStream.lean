@@ -221,7 +221,8 @@ raw topic is a well-formed k-line stream holding, of each window whose settled w
 rules, that word (`SemiCleanOf`). -/
 
 /-- When a window settles: its date, plus the period `p` (its end), plus the settling delay `d`, each
-in milliseconds. -/
+in milliseconds. That a window's end is its date plus a fixed `p` is a modelling choice: a daily
+window across a change of daylight saving time does not have a fixed length. -/
 def due (p d : Nat) (b : Bar) : Nat := b.date + p + d
 
 /-- `b` is the vendor's settled word on its window in the raw topic `r`: `r` begins with the records
